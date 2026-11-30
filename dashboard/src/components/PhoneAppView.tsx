@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Signal,
   Wifi,
@@ -120,7 +120,68 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     [facilityControllers, selectedControllerKey]
   );
 
+  const ROOT_SCREENS: readonly MobileScreen[] = ['device', 'yield', 'farms', 'alarms', 'profile'];
+  const SCREEN_LABELS: Record<MobileScreen, string> = {
+    device: 'Device',
+    yield: 'Yield',
+    farms: 'Farms',
+    alarms: 'Alarms',
+    profile: 'Profile',
+    facilities: 'Facilities',
+    controllers: 'Controllers',
+    controller_detail: 'Controller',
+    add_farm: 'New Farm',
+    link_controller: 'Link Controller',
+  };
+  const FALLBACK_PARENTS: Partial<Record<MobileScreen, MobileScreen>> = {
+    add_farm: 'farms',
+    facilities: 'farms',
+    controllers: 'facilities',
+    link_controller: 'controllers',
+    controller_detail: 'controllers',
+  };
+
   const [activeScreen, setActiveScreen] = useState<MobileScreen>('farms');
+  const [navHistory, setNavHistory] = useState<MobileScreen[]>([]);
+  const isDeepScreen = !ROOT_SCREENS.includes(activeScreen);
+  const prevScreenLabel =
+    navHistory.length > 0
+      ? SCREEN_LABELS[navHistory[navHistory.length - 1]]
+      : SCREEN_LABELS[FALLBACK_PARENTS[activeScreen] ?? 'farms'];
+
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const navigateTo = useCallback((nextScreen: MobileScreen) => {
+    setNavHistory((prev) => [...prev, activeScreen]);
+    setActiveScreen(nextScreen);
+  }, [activeScreen]);
+
+  const replaceCurrentScreen = useCallback((nextScreen: MobileScreen) => {
+    setNavHistory((prev) => (prev.length > 0 ? prev : ['farms']));
+    setActiveScreen(nextScreen);
+  }, []);
+
+  const switchRootTab = useCallback((tab: MobileScreen) => {
+    setNavHistory([]);
+    setActiveScreen(tab);
+  }, []);
+
+  const goBack = useCallback(() => {
+    if (!isDeepScreen) return;
+    if (navHistory.length > 0) {
+      const target = navHistory[navHistory.length - 1];
+      setNavHistory((prev) => prev.slice(0, -1));
+      setActiveScreen(target);
+      return;
+    }
+    setActiveScreen(FALLBACK_PARENTS[activeScreen] ?? 'farms');
+  }, [activeScreen, isDeepScreen, navHistory]);
+
+  useEffect(() => {
+    bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeScreen]);
+
   const [selectedPreset, setSelectedPreset] = useState<'compact' | 'standard' | 'promax'>('standard');
   const [zoomScale, setZoomScale] = useState<number>(95);
 
@@ -290,7 +351,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       const ctrls = ensureControllers(farm.structures[0]);
       setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
     }
-    setActiveScreen('facilities');
+    navigateTo('facilities');
   };
 
   const handleCreateFarm = (e: React.FormEvent) => {
@@ -358,7 +419,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setNewFarmLocation('');
     setNewFarmCrop('');
     setAddFarmError(null);
-    setActiveScreen('facilities');
+    replaceCurrentScreen('facilities');
   };
 
   const handleCreateFacility = (e: React.FormEvent) => {
@@ -400,7 +461,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setShowAddFacForm(false);
     setSelectedFacilityId(createdStruct.id);
     setSelectedControllerKey(createdStruct.controller.serial);
-    setActiveScreen('controllers');
+    navigateTo('controllers');
   };
 
   const handleLinkController = (e: React.FormEvent) => {
@@ -438,7 +499,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       })
     );
     setSelectedControllerKey(newCtrlId);
-    setActiveScreen('controller_detail');
+    replaceCurrentScreen('controller_detail');
   };
 
   const controllerSensors: AttachedSensor[] = selectedController?.sensors || [];
@@ -503,7 +564,28 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       </div>
 
       {/* App Body */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto' }}>
+      <div
+        ref={bodyScrollRef}
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (t) swipeStartRef.current = { x: t.clientX, y: t.clientY };
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeStartRef.current;
+          swipeStartRef.current = null;
+          if (!start || !isDeepScreen) return;
+          const t = e.changedTouches[0];
+          if (!t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          const fromRightEdge = start.x >= currentFrame.width - 52 && dx < -54;
+          const swipedRight = dx > 64;
+          if ((swipedRight || fromRightEdge) && Math.abs(dy) < 40) {
+            goBack();
+          }
+        }}
+        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', paddingBottom: isDeepScreen ? '78px' : '8px' }}
+      >
 
         {/* ================= TAB 1: DEVICE (GATEWAYS CRUD) ================= */}
         {activeScreen === 'device' && (
@@ -568,7 +650,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                           setSelectedFarmId(farmObj.id);
                           setSelectedFacilityId(st.id);
                           setSelectedControllerKey(c.id || c.serial);
-                          setActiveScreen('controller_detail');
+                          navigateTo('controller_detail');
                         }}
                         style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #E5E7EB', backgroundColor: '#F9FAFB', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                       >
@@ -669,7 +751,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <button
-              onClick={() => setActiveScreen('add_farm')}
+              onClick={() => navigateTo('add_farm')}
               style={{ backgroundColor: '#15803D', color: '#FFFFFF', padding: '11px', borderRadius: '12px', fontWeight: 700, fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', border: 'none', cursor: 'pointer' }}
             >
               <Plus size={16} />
@@ -763,15 +845,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= FACILITIES + RENAME/DELETE ================= */}
         {activeScreen === 'facilities' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button onClick={() => setActiveScreen('farms')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}>
-                <ArrowLeft size={14} /> All Farms
-              </button>
-              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>FACILITIES</span>
-            </div>
-
             <div>
-              <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
+                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>FACILITIES</span>
+              </div>
               <div style={{ fontSize: '11.5px', color: '#6B7280' }}>{selectedFarm.location} · {selectedFarm.structures.length} Facilities</div>
             </div>
 
@@ -800,7 +878,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     onClick={() => {
                       setSelectedFacilityId(struct.id);
                       setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
-                      setActiveScreen('controllers');
+                      navigateTo('controllers');
                     }}
                     style={{ cursor: 'pointer' }}
                   >
@@ -824,7 +902,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       onClick={() => {
                         setSelectedFacilityId(struct.id);
                         setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
-                        setActiveScreen('controllers');
+                        navigateTo('controllers');
                       }}
                       style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px', cursor: 'pointer' }}
                     >
@@ -880,20 +958,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= CONTROLLERS ================= */}
         {activeScreen === 'controllers' && selectedFacility && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button onClick={() => setActiveScreen('facilities')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}>
-                <ArrowLeft size={14} /> Back to Facilities
-              </button>
-              <button onClick={() => setActiveScreen('farms')} style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10.5px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}>All Farms</button>
-            </div>
-
             <div>
-              <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>Controllers</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>Controllers</h3>
+                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>CONTROLLERS</span>
+              </div>
               <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFarm.name} › {selectedFacility.name}</div>
             </div>
 
             <button
-              onClick={() => setActiveScreen('link_controller')}
+              onClick={() => navigateTo('link_controller')}
               style={{ backgroundColor: '#111827', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
             >
               <QrCode size={14} color="#34D399" /> Scan QR / Link Controller (IntelliLink)
@@ -908,7 +982,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   key={key}
                   onClick={() => {
                     setSelectedControllerKey(key);
-                    setActiveScreen('controller_detail');
+                    navigateTo('controller_detail');
                   }}
                   style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', cursor: 'pointer' }}
                 >
@@ -930,8 +1004,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= QR SCAN & LINK CONTROLLER ================= */}
         {activeScreen === 'link_controller' && selectedFacility && (
           <form onSubmit={handleLinkController} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <button type="button" onClick={() => setActiveScreen('controllers')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: 0 }}>← Back to Controllers</button>
-            <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>Scan QR or Link Controller</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>Scan QR or Link Controller</h3>
+              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>QR SCAN</span>
+            </div>
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <input type="text" placeholder="AG-QR|serial=ID-8820-NZ|pi=IL-PI-01|port=USB-2" value={qrInput} onChange={(e) => setQrInput(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
               <div style={{ display: 'flex', gap: '6px' }}>
@@ -983,16 +1059,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= CONTROLLER DETAIL (CONTROLS ABOVE -> SENSORS BELOW) ================= */}
         {activeScreen === 'controller_detail' && selectedFacility && selectedController && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button onClick={() => setActiveScreen('controllers')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}>
-                <ArrowLeft size={14} /> Controllers
-              </button>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <button onClick={() => setActiveScreen('facilities')} style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}>Facilities</button>
-                <button onClick={() => setActiveScreen('farms')} style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}>All Farms</button>
-              </div>
-            </div>
-
             <div style={{ backgroundColor: '#0F172A', borderRadius: '12px', padding: '12px', color: '#FFFFFF' }}>
               <div style={{ fontSize: '10px', color: '#94A3B8', marginBottom: '2px' }}>{selectedFarm.name} › {selectedFacility.name}</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1291,8 +1357,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= ADD FARM / PLACE ================= */}
         {activeScreen === 'add_farm' && (
           <form onSubmit={handleCreateFarm} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <button type="button" onClick={() => setActiveScreen('farms')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: 0 }}>← Back to Farms</button>
-            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Add Farm / Place</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Add Farm / Place</h3>
+              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>NEW FARM</span>
+            </div>
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {addFarmError && <div style={{ color: '#DC2626', fontSize: '11.5px', fontWeight: 700 }}>{addFarmError}</div>}
               <input type="text" placeholder="Farm / Place Name" value={newFarmName} onChange={(e) => setNewFarmName(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
@@ -1304,6 +1372,36 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </form>
         )}
       </div>
+
+      {/* Floating Bottom-Right One-Hand Back Button (only shown when deep inside a Place/Facility/Controller) */}
+      {isDeepScreen && (
+        <button
+          type="button"
+          onClick={goBack}
+          aria-label={`Back to ${prevScreenLabel}`}
+          style={{
+            position: 'absolute',
+            right: '14px',
+            bottom: '84px',
+            height: '42px',
+            padding: '0 14px',
+            borderRadius: '999px',
+            backgroundColor: '#0F172A',
+            border: '1px solid #334155',
+            color: '#FFFFFF',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
+            cursor: 'pointer',
+            zIndex: 45,
+          }}
+        >
+          <ArrowLeft size={15} color="#34D399" />
+          <span style={{ fontSize: '12.5px', fontWeight: 800 }}>Back</span>
+          <span style={{ fontSize: '11px', fontWeight: 700, color: '#94A3B8' }}>· {prevScreenLabel}</span>
+        </button>
+      )}
 
       {/* Bottom 5-Tab Bar */}
       <div style={{
@@ -1334,7 +1432,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveScreen(tab.id as MobileScreen)}
+              onClick={() => switchRootTab(tab.id as MobileScreen)}
               style={{
                 background: 'none',
                 border: 'none',
