@@ -1368,21 +1368,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               onClick={goBack}
               aria-label={`Back to ${prevScreenLabel}`}
               style={{
-                height: '40px',
-                padding: '0 13px',
-                borderRadius: '13px',
+                width: '46px',
+                height: '46px',
+                borderRadius: '14px',
                 backgroundColor: '#0F172A',
                 border: '1px solid #334155',
                 color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '5px',
+                justifyContent: 'center',
                 boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
                 cursor: 'pointer',
               }}
             >
-              <ArrowLeft size={15} color="#34D399" />
-              <span style={{ fontSize: '12px', fontWeight: 800 }}>Back</span>
+              <ArrowLeft size={20} color="#34D399" />
             </button>
           )}
           {['farms', 'facilities', 'controllers', 'device', 'yield'].includes(activeScreen) && (() => {
