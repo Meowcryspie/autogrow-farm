@@ -5,19 +5,19 @@ import {
   Battery,
   Droplet,
   Thermometer,
-  Sun,
-  Activity,
-  Layers,
   Bell,
   CheckCircle,
   Plus,
   RotateCcw,
   Smartphone,
   ShieldCheck,
-  ChevronRight,
   ArrowLeft,
   Cpu,
   Lock,
+  TrendingUp,
+  User,
+  Sliders,
+  Layers,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
 import { FarmOneDrawing } from './graphics/FarmOneDrawing';
@@ -49,35 +49,23 @@ interface PhoneAppViewProps {
 }
 
 type MobileScreen =
+  | 'device'
+  | 'yield'
   | 'farms'
+  | 'alarms'
+  | 'profile'
   | 'facilities'
   | 'controllers'
-  | 'telemetry'
-  | 'dosing'
-  | 'substrate'
-  | 'alarms'
+  | 'controller_detail'
   | 'add_farm'
-  | 'pairing';
+  | 'link_controller';
 
 const CONTROLLER_MODELS: AttachedController['model'][] = [
-  'Autogrow EC Mini',
-  'MultiGrow MGC-Pro 16-Ch',
   'IntelliDose Hub',
+  'MultiGrow MGC-Pro 16-Ch',
+  'Autogrow EC Mini',
   'IntelliClimate Pro',
 ];
-
-const SENSOR_SPECS: Record<
-  AttachedSensor['type'],
-  { name: string; unit: string; defaultVal: number; pin: string }
-> = {
-  ec: { name: 'EC Substrate Probe', unit: 'mS/cm', defaultVal: 2.35, pin: 'AN-01' },
-  ph: { name: 'Glass pH Electrode', unit: 'pH', defaultVal: 5.85, pin: 'AN-02' },
-  vpd: { name: 'Air Temp & VPD Sensor', unit: 'kPa', defaultVal: 1.15, pin: 'I2C-1' },
-  vwc: { name: 'Substrate VWC% Moisture', unit: '%', defaultVal: 65.0, pin: 'AN-03' },
-  temp: { name: 'Water Temperature Probe', unit: '°C', defaultVal: 21.0, pin: 'AN-04' },
-  co2: { name: 'Ambient CO2 NDIR Sensor', unit: 'ppm', defaultVal: 850, pin: 'UART-1' },
-  par: { name: 'PAR Quantum Light Meter', unit: 'µmol/m²/s', defaultVal: 480, pin: 'SDI-12' },
-};
 
 export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   farms: controlledFarms,
@@ -97,7 +85,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const farms = controlledFarms && controlledFarms.length > 0 ? controlledFarms : internalFarms;
   const setFarms = onFarmsChange ?? setInternalFarms;
 
-  const [selectedFarmId, setSelectedFarmId] = useState<string>(farms[activeFarmIndex || 0]?.id || farms[0].id);
+  const [selectedFarmId, setSelectedFarmId] = useState<string>(
+    farms[activeFarmIndex || 0]?.id || farms[0].id
+  );
   const selectedFarmIdx = useMemo(() => {
     const idx = farms.findIndex((f) => f.id === selectedFarmId);
     return idx >= 0 ? idx : 0;
@@ -127,7 +117,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     [facilityControllers, selectedControllerKey]
   );
 
-  // Navigation & Device Simulator State
+  // Navigation (Farms is default main page) & Simulator Frame Controls
   const [activeScreen, setActiveScreen] = useState<MobileScreen>('farms');
   const [selectedPreset, setSelectedPreset] = useState<'compact' | 'standard' | 'promax'>('standard');
   const [zoomScale, setZoomScale] = useState<number>(95);
@@ -136,41 +126,44 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [newFarmName, setNewFarmName] = useState('');
   const [newFarmLocation, setNewFarmLocation] = useState('');
   const [newFarmCrop, setNewFarmCrop] = useState('');
-  const [newFarmFacilityName, setNewFarmFacilityName] = useState('Venlo Bay 01 · Starter Glasshouse');
+  const [newFarmFacilityName, setNewFarmFacilityName] = useState(
+    'Venlo Bay 01 · Starter Glasshouse'
+  );
   const [addFarmError, setAddFarmError] = useState<string | null>(null);
 
-  // Add / Link Controller Form
-  const [linkFarmId, setLinkFarmId] = useState(selectedFarm.id);
-  const linkFarmObj = farms.find((f) => f.id === linkFarmId) || selectedFarm;
-  const [linkFacilityId, setLinkFacilityId] = useState(selectedFacility?.id || '');
-  const [linkModel, setLinkModel] = useState<AttachedController['model']>('Autogrow EC Mini');
-  const [linkSerial, setLinkSerial] = useState('AG-7104-NZ');
-  const [linkWifi, setLinkWifi] = useState('Greenhouse_5G_Commercial');
-  const [linkStatusMsg, setLinkStatusMsg] = useState<string | null>(null);
+  // Add Facility Inline Form
+  const [showAddFacForm, setShowAddFacForm] = useState(false);
+  const [newFacName, setNewFacName] = useState('');
+  const [newFacCrop, setNewFacCrop] = useState('');
 
-  // Attach Sensor menu
-  const [showAttachSensor, setShowAttachSensor] = useState(false);
+  // Link Controller via IntelliLink (within Facility)
+  const [linkModel, setLinkModel] = useState<AttachedController['model']>('IntelliDose Hub');
+  const [linkSerial, setLinkSerial] = useState('ID-7104-NZ');
+  const [linkPiId, setLinkPiId] = useState('IL-PI-01');
+  const [linkPort, setLinkPort] = useState('USB-1');
 
-  // Dosing State
-  const [isDosingPulsing, setIsDosingPulsing] = useState(false);
+  // Controller Config & Wiring Drawer
+  const [showConfigWiring, setShowConfigWiring] = useState(false);
+  const [dosingPattern, setDosingPattern] = useState<'Sequential' | 'Proportional'>('Sequential');
+
+  // Dosing State & Two-Step Confirmation
   const [lastDoseMsg, setLastDoseMsg] = useState('12 mins ago');
   const [dosingMode, setDosingMode] = useState<'Auto' | 'Manual' | 'Off'>('Auto');
   const [selectedStage, setSelectedStage] = useState<string>('Bloom');
   const [targetEC, setTargetEC] = useState<number>(setpoint?.target_ec ?? 1.8);
+  const [pendingPulse, setPendingPulse] = useState<{
+    actuatorId: string;
+    label: string;
+    durationSec: number;
+  } | null>(null);
+  const [pulseFeedback, setPulseFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedFacility && selectedFacility.metrics.targetEc > 0) {
       setTargetEC(selectedFacility.metrics.targetEc);
     }
-  }, [selectedFacility?.id]);
-
-  useEffect(() => {
-    if (linkFarmObj && !linkFarmObj.structures.some((s) => s.id === linkFacilityId)) {
-      if (linkFarmObj.structures[0]) {
-        setLinkFacilityId(linkFarmObj.structures[0].id);
-      }
-    }
-  }, [linkFarmObj, linkFacilityId]);
+    setShowConfigWiring(false);
+  }, [selectedFacility?.id, selectedController?.serial]);
 
   const stagePresets = [
     { label: 'Seedling', target: 0.8 },
@@ -184,10 +177,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     standard: { width: 380, height: 800, label: '380 × 800 · iPhone / Pixel' },
     promax: { width: 420, height: 860, label: '420 × 860 · Pro Max / Ultra' },
   };
-
   const currentFrame = presets[selectedPreset];
 
-  // Live metrics scoped to selected controller/facility, blended with WS feed when connected
   const rawEC =
     connectionStatus === 'CONNECTED' && metrics.ec !== undefined
       ? metrics.ec
@@ -215,23 +206,43 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       ? metrics.rootzone_pore_ec.toFixed(2)
       : (rawEC + 0.25).toFixed(2);
 
-  // Live Actuator states
-  const acidPump = actuators['pump-acid'];
-  const nutrientA = actuators['pump-nutrient-a'];
-  const nutrientB = actuators['pump-nutrient-b'];
-  const isAcidActive = acidPump?.status === 'ACTIVE' || Boolean(acidPump?.remaining_seconds && acidPump.remaining_seconds > 0);
-  const isNutrientAActive = nutrientA?.status === 'ACTIVE' || Boolean(nutrientA?.remaining_seconds && nutrientA.remaining_seconds > 0);
-  const isNutrientBActive = nutrientB?.status === 'ACTIVE' || Boolean(nutrientB?.remaining_seconds && nutrientB.remaining_seconds > 0);
+  const isThresholdLocked =
+    selectedController?.status === 'ATTENTION' ||
+    Number(livePH) < 5.2 ||
+    Number(livePH) > 6.4;
+  const isInterlockLocked = dosingMode === 'Off' || isThresholdLocked;
 
-  const handlePulseDose = async () => {
-    if (dosingMode === 'Off') return;
-    setIsDosingPulsing(true);
-    try {
-      await onTriggerCommand('pump-acid', 10);
-      setLastDoseMsg(`Just now (${selectedController?.serial || 'pump-acid'})`);
-    } finally {
-      setTimeout(() => setIsDosingPulsing(false), 10000);
+  const attentionCount = farms.reduce(
+    (sum, f) =>
+      sum +
+      f.structures.filter((s) =>
+        ensureControllers(s).some((c) => c.status === 'ATTENTION')
+      ).length,
+    0
+  );
+
+  const requestPulse = (actuatorId: string, label: string, durationSec: number) => {
+    if (dosingMode === 'Off') {
+      setPulseFeedback('Blocked: Dosing mode is set to OFF.');
+      setTimeout(() => setPulseFeedback(null), 2400);
+      return;
     }
+    if (isThresholdLocked) {
+      setPulseFeedback('Blocked: Alarm Lockout active — readings outside safe bounds.');
+      setTimeout(() => setPulseFeedback(null), 2400);
+      return;
+    }
+    setPendingPulse({ actuatorId, label, durationSec });
+  };
+
+  const confirmPulse = async () => {
+    if (!pendingPulse) return;
+    const target = pendingPulse;
+    setPendingPulse(null);
+    await onTriggerCommand(target.actuatorId, target.durationSec);
+    setLastDoseMsg(`Just now (${selectedController?.serial} · ${target.label})`);
+    setPulseFeedback(`Dispatched ${target.durationSec}s bounded pulse to ${target.label}`);
+    setTimeout(() => setPulseFeedback(null), 2600);
   };
 
   const handleOpenFarm = (farmId: string, idx: number) => {
@@ -251,19 +262,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     const cleanName = newFarmName.trim();
     const cleanLoc = newFarmLocation.trim();
     const cleanCrop = newFarmCrop.trim();
-    if (cleanName.length < 3) {
-      setAddFarmError('Enter a farm / place name (at least 3 characters).');
+    if (cleanName.length < 3 || !cleanLoc || !cleanCrop) {
+      setAddFarmError('Enter Farm Name, Location, and Primary Crop.');
       return;
     }
-    if (!cleanLoc || !cleanCrop) {
-      setAddFarmError('Location and primary crop are required.');
-      return;
-    }
-    if (farms.some((f) => f.name.toLowerCase() === cleanName.toLowerCase())) {
-      setAddFarmError('A farm with this name already exists.');
-      return;
-    }
-
     const idSuffix = Date.now().toString().slice(-4);
     const createdStruct: TileStructure = {
       id: `fac-${idSuffix}`,
@@ -277,9 +279,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       zone: 'Zone 01',
       crop: cleanCrop,
       controller: {
-        id: `EM-${idSuffix}-NZ`,
-        model: 'Autogrow EC Mini',
-        serial: `EM-${idSuffix}-NZ`,
+        id: `ID-${idSuffix}-NZ`,
+        model: 'IntelliDose Hub',
+        serial: `ID-${idSuffix}-NZ`,
         firmware: 'v5.0-Rev3',
         wifiSSID: `${cleanName.split(' ')[0]}_SCADA`,
         rssi: -48,
@@ -288,7 +290,15 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         doseCountHour: 18,
         doseCountTotal: 120,
       },
-      metrics: { ec: 2.0, targetEc: 2.0, ph: 5.8, targetPh: 5.8, vpd: 1.05, vwc: 66.0, waterTemp: 20.4 },
+      metrics: {
+        ec: 2.0,
+        targetEc: 2.0,
+        ph: 5.8,
+        targetPh: 5.8,
+        vpd: 1.05,
+        vwc: 66.0,
+        waterTemp: 20.4,
+      },
       pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' },
     };
 
@@ -323,24 +333,66 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setActiveScreen('facilities');
   };
 
-  const handleLinkDevice = (e: React.FormEvent) => {
+  const handleCreateFacility = (e: React.FormEvent) => {
     e.preventDefault();
+    if (newFacName.trim().length < 2) return;
+    const idSuffix = Date.now().toString().slice(-4);
+    const createdStruct: TileStructure = {
+      id: `fac-${idSuffix}`,
+      name: newFacName.trim(),
+      type: 'greenhouse',
+      tileX: 1,
+      tileY: 1,
+      wTiles: 4,
+      hTiles: 3,
+      rotation: 0,
+      zone: 'New Bay',
+      crop: newFacCrop.trim() || selectedFarm.stats.crop,
+      controller: {
+        id: `ID-${idSuffix}-MY`,
+        model: 'IntelliDose Hub',
+        serial: `ID-${idSuffix}-MY`,
+        firmware: 'v5.0-Rev3',
+        wifiSSID: 'Autogrow_Edge_WiFi',
+        rssi: -50,
+        ipAddress: '192.168.50.30',
+        status: 'ONLINE',
+        doseCountHour: 12,
+        doseCountTotal: 60,
+      },
+      metrics: { ec: 1.9, targetEc: 1.9, ph: 5.8, targetPh: 5.8, vpd: 1.05, vwc: 65.0, waterTemp: 20.4 },
+      pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' },
+    };
+    setFarms((prev) =>
+      prev.map((f) =>
+        f.id === selectedFarm.id ? { ...f, structures: [...f.structures, createdStruct] } : f
+      )
+    );
+    setNewFacName('');
+    setShowAddFacForm(false);
+    setSelectedFacilityId(createdStruct.id);
+    setSelectedControllerKey(createdStruct.controller.serial);
+    setActiveScreen('controllers');
+  };
+
+  const handleLinkController = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFacility) return;
     const cleanSerial = linkSerial.trim().toUpperCase();
     if (cleanSerial.length < 3) return;
-
     const newCtrlId = `${cleanSerial}-${Date.now().toString().slice(-3)}`;
     setFarms((prev) =>
       prev.map((farm) => {
-        if (farm.id !== linkFarmObj.id) return farm;
+        if (farm.id !== selectedFarm.id) return farm;
         const updatedStructures = farm.structures.map((struct) => {
-          if (struct.id !== linkFacilityId) return struct;
+          if (struct.id !== selectedFacility.id) return struct;
           const ctrls = ensureControllers(struct);
           const newCtrl: AttachedController = {
             id: newCtrlId,
             model: linkModel,
             serial: cleanSerial,
             firmware: 'v5.0-Rev3',
-            wifiSSID: linkWifi.trim() || 'Autogrow_SCADA',
+            wifiSSID: `${linkPiId} (${linkPort})`,
             rssi: -46,
             ipAddress: `192.168.10.${60 + ctrls.length}`,
             status: 'ONLINE',
@@ -354,61 +406,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           };
           return { ...struct, controllers: [...ctrls, newCtrl] };
         });
-        return {
-          ...farm,
-          structures: updatedStructures,
-          stats: {
-            ...farm.stats,
-            activeControllers: updatedStructures.reduce((s, st) => s + ensureControllers(st).length, 0),
-          },
-        };
+        return { ...farm, structures: updatedStructures };
       })
     );
-
-    setSelectedFarmId(linkFarmObj.id);
-    setSelectedFacilityId(linkFacilityId);
     setSelectedControllerKey(newCtrlId);
-    setLinkStatusMsg(`Linked ${linkModel} (${cleanSerial}) cleanly.`);
+    setActiveScreen('controller_detail');
   };
 
-  const handleAttachSensor = (type: AttachedSensor['type']) => {
-    if (!selectedFacility || !selectedController) return;
-    const spec = SENSOR_SPECS[type];
-    const ctrlKey = selectedController.id || selectedController.serial;
-    setFarms((prev) =>
-      prev.map((farm) => {
-        if (farm.id !== selectedFarm.id) return farm;
-        return {
-          ...farm,
-          structures: farm.structures.map((struct) => {
-            if (struct.id !== selectedFacility.id) return struct;
-            const ctrls = ensureControllers(struct).map((ctrl) => {
-              if ((ctrl.id || ctrl.serial) !== ctrlKey) return ctrl;
-              const nextIdx = (ctrl.sensors?.length || 0) + 1;
-              const nextSensor: AttachedSensor = {
-                id: `sens-${Date.now().toString().slice(-4)}-${nextIdx}`,
-                name: spec.name,
-                type,
-                value: spec.defaultVal,
-                unit: spec.unit,
-                pin: `${spec.pin}-${nextIdx}`,
-                status: 'NORMAL',
-              };
-              return { ...ctrl, sensors: [...(ctrl.sensors || []), nextSensor] };
-            });
-            return { ...struct, controllers: ctrls };
-          }),
-        };
-      })
-    );
-    setShowAttachSensor(false);
-  };
-
-  const totalControllersAcrossFarms = farms.reduce(
-    (sum, f) => sum + f.structures.reduce((s, st) => s + ensureControllers(st).length, 0),
-    0
-  );
-  const controllerSensors = selectedController?.sensors || [];
+  const controllerSensors: AttachedSensor[] = selectedController?.sensors || [];
 
   const phoneContent = (
     <div style={{
@@ -426,7 +431,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       userSelect: 'none',
       margin: '0 auto',
     }}>
-      {/* Hardware Dynamic Island Notch */}
       {!isStandaloneMobile && (
         <div style={{
           position: 'absolute',
@@ -444,16 +448,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           gap: '6px',
         }}>
           <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#111827' }} />
-          <div style={{
-            width: '5px',
-            height: '5px',
-            borderRadius: '50%',
-            backgroundColor: connectionStatus === 'CONNECTED' ? '#15803D' : '#EF4444',
-          }} />
+          <div style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: connectionStatus === 'CONNECTED' ? '#15803D' : '#EF4444' }} />
         </div>
       )}
 
-      {/* Phone Status Bar */}
+      {/* Status Bar */}
       <div style={{
         height: isStandaloneMobile ? '36px' : '40px',
         padding: '8px 20px 0',
@@ -475,10 +474,87 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         </div>
       </div>
 
-      {/* App Body Shell */}
+      {/* App Body */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto' }}>
 
-        {/* ================= LEVEL 1: MY FARMS / PLACES ================= */}
+        {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAYS) ================= */}
+        {activeScreen === 'device' && (
+          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>IntelliLink Gateways</h3>
+                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Raspberry Pi Bridges & Attached Controllers</div>
+              </div>
+              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '999px' }}>
+                {farms.length} GATEWAYS
+              </span>
+            </div>
+
+            {farms.map((farm, fIdx) => {
+              const piId = `IL-PI-0${fIdx + 1}`;
+              return (
+                <div key={farm.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{piId} · {farm.name}</span>
+                    <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 6px', borderRadius: '4px' }}>ONLINE</span>
+                  </div>
+                  <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Raspberry Pi Edge Gateway · Ethernet/Wi-Fi Bridge</div>
+                  {farm.structures.map((st) =>
+                    ensureControllers(st).map((c, cIdx) => (
+                      <div
+                        key={c.id || c.serial}
+                        onClick={() => {
+                          setSelectedFarmId(farm.id);
+                          setSelectedFacilityId(st.id);
+                          setSelectedControllerKey(c.id || c.serial);
+                          setActiveScreen('controller_detail');
+                        }}
+                        style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #E5E7EB', backgroundColor: '#F9FAFB', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>USB-{cIdx + 1} · {c.model} ({c.serial})</div>
+                          <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{st.name}</div>
+                        </div>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>Open ›</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ================= TAB 2: YIELD (HARVEST ANALYTICS) ================= */}
+        {activeScreen === 'yield' && (
+          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Farm Yield Output</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 600 }}>Total Harvest</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>27.9t</div>
+              </div>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 600 }}>Grade A Quality</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>95.5%</div>
+              </div>
+            </div>
+            {[
+              { batch: '2026-B03-TOM', crop: 'Vine Tomatoes (Campari F1)', kg: '15,300 kg', density: '61.2 kg/m²', grade: '95.4% Grade A' },
+              { batch: '2026-B04-STR', crop: 'Albion Everbearing Strawberries', kg: '8,420 kg', density: '42.1 kg/m²', grade: '94.0% Grade A' },
+            ].map((item) => (
+              <div key={item.batch} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{item.crop}</span>
+                  <span style={{ fontSize: '10px', fontFamily: 'monospace', backgroundColor: '#F1F5F9', padding: '2px 6px', borderRadius: '4px' }}>{item.batch}</span>
+                </div>
+                <div style={{ fontSize: '12px', color: '#4B5563' }}>{item.kg} · {item.density} · <strong style={{ color: '#15803D' }}>{item.grade}</strong></div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ================= TAB 3 (DEFAULT MAIN): MY FARMS ================= */}
         {activeScreen === 'farms' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -488,82 +564,50 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 </h3>
                 <div style={{ fontSize: '11.5px', color: '#15803D', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}>
                   <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#15803D' }} />
-                  SCADA Sync Active
+                  IntelliLink Telemetry Active
                 </div>
               </div>
               <div style={{ backgroundColor: '#DCFCE7', color: '#15803D', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px' }}>
-                {connectionStatus === 'CONNECTED' ? `${totalControllersAcrossFarms} Online` : 'Simulation'}
+                {connectionStatus === 'CONNECTED' ? 'LIVE EDGE' : 'SAFE DEMO'}
               </div>
             </div>
 
-            {/* First-page buttons: Add Farm / Place + Add Device */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <button
-                onClick={() => setActiveScreen('add_farm')}
-                style={{
-                  backgroundColor: '#15803D',
-                  color: '#FFFFFF',
-                  padding: '11px',
-                  borderRadius: '12px',
-                  fontWeight: 700,
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <Plus size={15} />
-                Add Farm / Place
-              </button>
-              <button
-                onClick={() => {
-                  setLinkFarmId(selectedFarm.id);
-                  setLinkFacilityId(selectedFarm.structures[0]?.id || '');
-                  setLinkStatusMsg(null);
-                  setActiveScreen('pairing');
-                }}
-                style={{
-                  backgroundColor: '#111827',
-                  color: '#FFFFFF',
-                  padding: '11px',
-                  borderRadius: '12px',
-                  fontWeight: 700,
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <Cpu size={15} color="#34D399" />
-                Add Device
-              </button>
-            </div>
+            {/* First page: Only Add Farm / Place button */}
+            <button
+              onClick={() => setActiveScreen('add_farm')}
+              style={{
+                backgroundColor: '#15803D',
+                color: '#FFFFFF',
+                padding: '11px',
+                borderRadius: '12px',
+                fontWeight: 700,
+                fontSize: '13px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                border: 'none',
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={16} />
+              Add Farm / Place
+            </button>
 
-            {/* 3 Summary KPI Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+            {/* 2 Stat Cards Only: Farms & Attention Needed */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 500 }}>Farms</div>
                 <div style={{ fontSize: '20px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{farms.length}</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 500 }}>Controllers</div>
-                <div style={{ fontSize: '20px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{totalControllersAcrossFarms}</div>
-              </div>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                <div style={{ fontSize: '11px', color: active_alarms.length > 0 ? '#DC2626' : '#6B7280', fontWeight: 600 }}>Alarms</div>
-                <div style={{ fontSize: '20px', fontWeight: 800, color: active_alarms.length > 0 ? '#DC2626' : '#111827', fontFamily: 'monospace' }}>
-                  {active_alarms.length}
+                <div style={{ fontSize: '11px', color: attentionCount > 0 ? '#B45309' : '#6B7280', fontWeight: 600 }}>Attention Needed</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: attentionCount > 0 ? '#B45309' : '#111827', fontFamily: 'monospace' }}>
+                  {attentionCount}
                 </div>
               </div>
             </div>
 
-            {/* Farm Estates List -> Click Opens Facilities */}
             {farms.map((farm, idx) => {
               const ctrlCount = farm.structures.reduce((s, st) => s + ensureControllers(st).length, 0);
               const hasAttn = farm.structures.some((st) => st.controller.status === 'ATTENTION');
@@ -584,27 +628,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     {farm.id === 'farm-genting-02' || idx % 2 === 1 ? <FarmTwoDrawing /> : <FarmOneDrawing />}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <span style={{
-                      fontSize: '10px',
-                      fontWeight: 700,
-                      backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7',
-                      color: hasAttn ? '#B45309' : '#15803D',
-                      padding: '2px 8px',
-                      borderRadius: '4px',
-                    }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7', color: hasAttn ? '#B45309' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
                       {hasAttn ? '1 ATTENTION' : 'ALL ONLINE'}
                     </span>
                     <span style={{ fontSize: '11px', color: '#6B7280' }}>{farm.location}</span>
                   </div>
-                  <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>
-                    {farm.name}
-                  </h4>
+                  <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>{farm.name}</h4>
                   <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '6px' }}>{farm.stats.crop}</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', color: '#4B5563', borderTop: '1px solid #F3F4F6', paddingTop: '8px' }}>
                     <span>{farm.structures.length} Facilities · {ctrlCount} Ctrl · Avg EC <strong style={{ color: '#15803D' }}>{farm.stats.avgEc}</strong></span>
-                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, padding: '3px 8px', borderRadius: '6px' }}>
-                      Facilities ›
-                    </span>
+                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, padding: '3px 8px', borderRadius: '6px' }}>Facilities ›</span>
                   </div>
                 </div>
               );
@@ -612,19 +645,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= LEVEL 2: FACILITIES INSIDE FARM ================= */}
+        {/* ================= DRILL-DOWN LEVEL 2: FACILITIES (ONLY ADD FACILITY) ================= */}
         {activeScreen === 'facilities' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button
-                onClick={() => setActiveScreen('farms')}
-                style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
-              >
+              <button onClick={() => setActiveScreen('farms')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}>
                 <ArrowLeft size={14} /> All Farms
               </button>
-              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                FACILITIES
-              </span>
+              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>FACILITIES</span>
             </div>
 
             <div>
@@ -633,29 +661,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <button
-              onClick={() => {
-                setLinkFarmId(selectedFarm.id);
-                setLinkFacilityId(selectedFarm.structures[0]?.id || '');
-                setLinkStatusMsg(null);
-                setActiveScreen('pairing');
-              }}
-              style={{
-                backgroundColor: '#111827',
-                color: '#FFFFFF',
-                padding: '10px',
-                borderRadius: '10px',
-                fontWeight: 700,
-                fontSize: '12px',
-                border: 'none',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-              }}
+              onClick={() => setShowAddFacForm((v) => !v)}
+              style={{ backgroundColor: '#15803D', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
             >
-              <Cpu size={14} color="#34D399" /> Add / Link Controller to Farm
+              <Plus size={14} /> Add Facility
             </button>
+
+            {showAddFacForm && (
+              <form onSubmit={handleCreateFacility} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <input type="text" placeholder="Facility Name (e.g. Venlo Bay 03)" value={newFacName} onChange={(e) => setNewFacName(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+                <input type="text" placeholder="Crop / Usage" value={newFacCrop} onChange={(e) => setNewFacCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+                <button type="submit" style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Save Facility</button>
+              </form>
+            )}
 
             {selectedFarm.structures.map((struct) => {
               const ctrls = ensureControllers(struct);
@@ -668,28 +686,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
                     setActiveScreen('controllers');
                   }}
-                  style={{
-                    backgroundColor: '#FFFFFF',
-                    borderRadius: '12px',
-                    border: '1px solid #E5E7EB',
-                    padding: '12px',
-                    cursor: 'pointer',
-                  }}
+                  style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', cursor: 'pointer' }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                     <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{struct.name}</span>
-                    <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>
-                      {struct.metrics.ec.toFixed(2)} mS
-                    </span>
+                    <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
                   </div>
-                  <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>
-                    {getStructureTypeLabel(struct.type)} · {struct.crop}
-                  </div>
+                  <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>{getStructureTypeLabel(struct.type)} · {struct.crop}</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
                     <span style={{ fontSize: '10.5px', color: '#4B5563' }}>{struct.zone}</span>
-                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px' }}>
-                      {ctrls.length} Ctrl ›
-                    </span>
+                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px' }}>{ctrls.length} Ctrl ›</span>
                   </div>
                 </div>
               );
@@ -697,22 +703,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= LEVEL 3: CHOOSE CONTROLLER IN FACILITY ================= */}
+        {/* ================= DRILL-DOWN LEVEL 3: CONTROLLERS (LINK INTELLILINK CONTROLLER HERE) ================= */}
         {activeScreen === 'controllers' && selectedFacility && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button
-                onClick={() => setActiveScreen('facilities')}
-                style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
-              >
+              <button onClick={() => setActiveScreen('facilities')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}>
                 <ArrowLeft size={14} /> Back to Facilities
               </button>
-              <button
-                onClick={() => setActiveScreen('farms')}
-                style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10.5px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}
-              >
-                All Farms
-              </button>
+              <button onClick={() => setActiveScreen('farms')} style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10.5px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}>All Farms</button>
             </div>
 
             <div>
@@ -721,29 +719,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <button
-              onClick={() => {
-                setLinkFarmId(selectedFarm.id);
-                setLinkFacilityId(selectedFacility.id);
-                setLinkStatusMsg(null);
-                setActiveScreen('pairing');
-              }}
-              style={{
-                backgroundColor: '#111827',
-                color: '#FFFFFF',
-                padding: '10px',
-                borderRadius: '10px',
-                fontWeight: 700,
-                fontSize: '12px',
-                border: 'none',
-                cursor: 'pointer',
-              }}
+              onClick={() => setActiveScreen('link_controller')}
+              style={{ backgroundColor: '#111827', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
             >
-              + Link / Add Controller to This Facility
+              <Cpu size={14} color="#34D399" /> Link / Scan Controller (IntelliLink)
             </button>
 
             {facilityControllers.map((ctrl) => {
               const key = ctrl.id || ctrl.serial;
-              const isSel = key === (selectedController?.id || selectedController?.serial);
               const isAttn = ctrl.status === 'ATTENTION';
               const sCount = ctrl.sensors?.length || 0;
               return (
@@ -751,39 +734,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   key={key}
                   onClick={() => {
                     setSelectedControllerKey(key);
-                    setActiveScreen('telemetry');
+                    setActiveScreen('controller_detail');
                   }}
-                  style={{
-                    backgroundColor: isSel ? '#F0FDF4' : '#FFFFFF',
-                    borderRadius: '12px',
-                    border: `1px solid ${isSel ? '#15803D' : '#E5E7EB'}`,
-                    padding: '12px',
-                    cursor: 'pointer',
-                  }}
+                  style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', cursor: 'pointer' }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                     <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>{ctrl.model}</span>
-                    <span style={{
-                      fontSize: '10px',
-                      fontWeight: 800,
-                      backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7',
-                      color: isAttn ? '#B45309' : '#15803D',
-                      padding: '2px 7px',
-                      borderRadius: '4px',
-                    }}>
-                      {ctrl.status}
-                    </span>
+                    <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{ctrl.status}</span>
                   </div>
-                  <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px' }}>
-                    Serial: {ctrl.serial} · FW {ctrl.firmware}
-                  </div>
+                  <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px' }}>Serial: {ctrl.serial} · IntelliLink Bridged</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
-                    <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>
-                      {ctrl.ipAddress} · {ctrl.rssi} dBm
-                    </span>
-                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px' }}>
-                      {sCount} Sensors ›
-                    </span>
+                    <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>{ctrl.ipAddress} · {ctrl.rssi} dBm</span>
+                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px' }}>Controls & {sCount} Probes ›</span>
                   </div>
                 </div>
               );
@@ -791,262 +753,100 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= LEVEL 4: CONTROLLER SENSORS & LIVE EC TELEMETRY ================= */}
-        {activeScreen === 'telemetry' && selectedFacility && selectedController && (
+        {/* ================= LINK CONTROLLER VIA INTELLILINK ================= */}
+        {activeScreen === 'link_controller' && selectedFacility && (
+          <form onSubmit={handleLinkController} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <button type="button" onClick={() => setActiveScreen('controllers')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: 0 }}>← Back to Controllers</button>
+            <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>Scan & Link Controller</h3>
+            <div style={{ fontSize: '11px', color: '#6B7280' }}>Target: {selectedFarm.name} › {selectedFacility.name}</div>
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '14px', display: 'flex', flexDirection: 'column', gap: '9px' }}>
+              <select value={linkPiId} onChange={(e) => setLinkPiId(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}>
+                <option value="IL-PI-01">IL-PI-01 (Raspberry Pi Bridge)</option>
+                <option value="IL-PI-02">IL-PI-02 (Raspberry Pi Bridge)</option>
+              </select>
+              <select value={linkPort} onChange={(e) => setLinkPort(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}>
+                <option value="USB-1">USB-1</option>
+                <option value="USB-2">USB-2</option>
+                <option value="Inline-1">Inline-1</option>
+              </select>
+              <select value={linkModel} onChange={(e) => setLinkModel(e.target.value as AttachedController['model'])} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}>
+                {CONTROLLER_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+              <input type="text" value={linkSerial} onChange={(e) => setLinkSerial(e.target.value)} placeholder="Controller Serial (e.g. ID-7104-NZ)" style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+              <button type="submit" style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12.5px', cursor: 'pointer' }}>
+                Link Controller & Auto-Read Sensors
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* ================= DRILL-DOWN LEVEL 4: UNIFIED CONTROLLER VIEW (CONTROLS ABOVE -> SENSOR READINGS BELOW) ================= */}
+        {activeScreen === 'controller_detail' && selectedFacility && selectedController && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button
-                onClick={() => setActiveScreen('controllers')}
-                style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
-              >
+              <button onClick={() => setActiveScreen('controllers')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}>
                 <ArrowLeft size={14} /> Controllers
               </button>
               <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  onClick={() => setActiveScreen('facilities')}
-                  style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}
-                >
-                  Facilities
-                </button>
-                <button
-                  onClick={() => setActiveScreen('farms')}
-                  style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}
-                >
-                  All Farms
-                </button>
+                <button onClick={() => setActiveScreen('facilities')} style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}>Facilities</button>
+                <button onClick={() => setActiveScreen('farms')} style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, color: '#4B5563', cursor: 'pointer' }}>All Farms</button>
               </div>
             </div>
 
-            {/* Active Controller Dark Scope Header */}
+            {/* Controller Banner */}
             <div style={{ backgroundColor: '#0F172A', borderRadius: '12px', padding: '12px', color: '#FFFFFF' }}>
-              <div style={{ fontSize: '10px', color: '#94A3B8', marginBottom: '2px' }}>
-                {selectedFarm.name} › {selectedFacility.name}
-              </div>
+              <div style={{ fontSize: '10px', color: '#94A3B8', marginBottom: '2px' }}>{selectedFarm.name} › {selectedFacility.name}</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: '14px', fontWeight: 800 }}>{selectedController.model}</span>
                 <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#34D399' }}>{selectedController.serial}</span>
               </div>
-              <div style={{ fontSize: '10.5px', color: '#CBD5E1', marginTop: '3px' }}>
-                {selectedController.ipAddress} · {selectedController.rssi} dBm · {selectedController.doseCountHour} DC/h
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', backgroundColor: isInterlockLocked ? '#FEE2E2' : '#065F46', color: isInterlockLocked ? '#DC2626' : '#34D399' }}>
+                  {dosingMode === 'Off' ? 'LOCKED (OFF)' : isThresholdLocked ? 'ALARM LOCKOUT · PAUSED' : 'INTELLILINK SAFE'}
+                </span>
+                <button
+                  onClick={() => setShowConfigWiring((v) => !v)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#FFFFFF', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  <Sliders size={11} color="#34D399" />
+                  {showConfigWiring ? 'Hide Config' : 'Config & Wiring'}
+                </button>
               </div>
             </div>
 
-            {/* Attached Sensors for This Controller */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>
-                Attached Sensors ({controllerSensors.length})
-              </span>
-              <button
-                onClick={() => setShowAttachSensor((v) => !v)}
-                style={{ backgroundColor: '#FFFFFF', border: '1px solid #D1D5DB', borderRadius: '6px', padding: '4px 8px', fontSize: '10.5px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
-              >
-                + Attach Sensor
-              </button>
-            </div>
-
-            {showAttachSensor && (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #E5E7EB', padding: '10px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {(Object.keys(SENSOR_SPECS) as AttachedSensor['type'][]).map((type) => (
-                  <button
-                    key={type}
-                    onClick={() => handleAttachSensor(type)}
-                    style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    + {type.toUpperCase()}
-                  </button>
-                ))}
+            {showConfigWiring && (
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', padding: '12px', fontSize: '11px', color: '#334155' }}>
+                <div style={{ fontWeight: 800, color: '#0F172A', marginBottom: '6px' }}>Controller Dosing Config & Pinout</div>
+                <div style={{ display: 'flex', gap: '6px', marginBottom: '6px' }}>
+                  {(['Sequential', 'Proportional'] as const).map((p) => (
+                    <button key={p} onClick={() => setDosingPattern(p)} style={{ flex: 1, padding: '5px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: dosingPattern === p ? '#ECFDF5' : '#F8FAFC', color: dosingPattern === p ? '#15803D' : '#475569', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}>
+                      {p}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontFamily: 'monospace', fontSize: '10px', color: '#475569' }}>
+                  OUT: Nutrient A, Nutrient B, Acid, Valve · Cutoffs: EC 1.0–3.2, pH 5.2–6.4
+                </div>
               </div>
             )}
 
-            {controllerSensors.map((sensor) => (
-              <div
-                key={sensor.id}
-                style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #E5E7EB', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              >
-                <div>
-                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{sensor.name}</div>
-                  <div style={{ fontSize: '10px', fontFamily: 'monospace', color: '#6B7280' }}>{sensor.pin} · {sensor.status}</div>
-                </div>
-                <div style={{ fontSize: '15px', fontWeight: 900, fontFamily: 'monospace', color: '#15803D' }}>
-                  {sensor.value} <span style={{ fontSize: '10.5px', color: '#6B7280' }}>{sensor.unit}</span>
-                </div>
-              </div>
-            ))}
+            {/* ==================== ABOVE: DOSING & CONTROLLER CONTROLS ==================== */}
+            <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>Controller & Dosing Controls</h4>
 
-            {/* Curved EC Gauge Card */}
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '14px', textAlign: 'center' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: '#6B7280', textTransform: 'uppercase', marginBottom: '4px' }}>
-                Electrical Conductivity (EC)
+            {isThresholdLocked && (
+              <div style={{ backgroundColor: '#FEF3C7', border: '1px solid #F59E0B', borderRadius: '8px', padding: '9px', fontSize: '11px', fontWeight: 700, color: '#92400E' }}>
+                Safety Lockout Active: Threshold exceeded — dosing paused automatically.
               </div>
-              <EcGauge ec={rawEC} target={targetEC} lowLimit={1.4} highLimit={2.4} statusColor="green" />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '14px', marginTop: '4px' }}>
-                <button
-                  onClick={() => setTargetEC((prev) => Math.max(0.6, Number((prev - 0.1).toFixed(1))))}
-                  style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, fontSize: '14px', cursor: 'pointer' }}
-                >
-                  -
-                </button>
-                <div style={{ fontSize: '12px', color: '#374151' }}>
-                  Target: <strong style={{ color: '#15803D' }}>{targetEC.toFixed(1)}</strong> mS
-                </div>
-                <button
-                  onClick={() => setTargetEC((prev) => Math.min(3.5, Number((prev + 0.1).toFixed(1))))}
-                  style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, fontSize: '14px', cursor: 'pointer' }}
-                >
-                  +
-                </button>
-              </div>
-            </div>
+            )}
 
-            {/* Secondary Metrics: pH & Water Temp */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#6B7280', marginBottom: '4px' }}>
-                  <Droplet size={12} style={{ color: '#0284C7' }} /> pH Level
-                </div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{livePH}</div>
+            {pulseFeedback && (
+              <div style={{ backgroundColor: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '8px', padding: '9px', fontSize: '11px', fontWeight: 700, color: '#065F46' }}>
+                {pulseFeedback}
               </div>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#6B7280', marginBottom: '4px' }}>
-                  <Thermometer size={12} style={{ color: '#D97706' }} /> Water Temp
-                </div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{liveWaterTemp}°C</div>
-              </div>
-            </div>
+            )}
 
-            {/* Climate Environment Row */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                <div style={{ fontSize: '9.5px', color: '#6B7280', fontWeight: 600 }}>AIR TEMP</div>
-                <div style={{ fontSize: '15px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{liveTemp}°C</div>
-              </div>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                <div style={{ fontSize: '9.5px', color: '#6B7280', fontWeight: 600 }}>VPD</div>
-                <div style={{ fontSize: '15px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{liveVPD} kPa</div>
-              </div>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                <div style={{ fontSize: '9.5px', color: '#6B7280', fontWeight: 600 }}>CO2</div>
-                <div style={{ fontSize: '15px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{liveCO2}</div>
-              </div>
-            </div>
-
-            {/* Crop Stage Presets */}
-            <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: '#6B7280', marginBottom: '6px' }}>Crop Stage Presets:</div>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                {stagePresets.map((st) => (
-                  <button
-                    key={st.label}
-                    onClick={() => { setSelectedStage(st.label); setTargetEC(st.target); }}
-                    style={{
-                      flex: 1,
-                      padding: '5px 2px',
-                      borderRadius: '6px',
-                      fontSize: '10.5px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      border: selectedStage === st.label ? '1px solid #76b82a' : '1px solid #E5E7EB',
-                      backgroundColor: selectedStage === st.label ? '#F0FDF4' : '#F9FAFB',
-                      color: selectedStage === st.label ? '#15803D' : '#4B5563',
-                    }}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              onClick={() => setActiveScreen('dosing')}
-              style={{
-                padding: '12px',
-                borderRadius: '12px',
-                backgroundColor: '#111827',
-                color: '#FFFFFF',
-                border: 'none',
-                fontWeight: 700,
-                fontSize: '13px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-              }}
-            >
-              <Droplet size={14} style={{ color: '#76b82a' }} />
-              Open Dosing & Injection Controls
-              <ChevronRight size={14} />
-            </button>
-          </div>
-        )}
-
-        {/* ================= SCREEN 3: DOSING & ACTUATORS ================= */}
-        {activeScreen === 'dosing' && (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Dosing Controls</h3>
-                <div style={{ fontSize: '11px', color: '#6B7280' }}>
-                  {selectedFarm.name} › {selectedController?.serial}
-                </div>
-              </div>
-              <span style={{
-                fontSize: '10px',
-                fontWeight: 700,
-                backgroundColor: dosingMode === 'Off' ? '#FEE2E2' : '#DCFCE7',
-                color: dosingMode === 'Off' ? '#DC2626' : '#15803D',
-                padding: '2px 8px',
-                borderRadius: '4px',
-              }}>
-                {dosingMode === 'Off' ? 'LOCKED (OFF)' : 'INTERLOCK SAFE'}
-              </span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px' }}>
-              {[
-                { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)', active: isNutrientAActive, remaining: nutrientA?.remaining_seconds },
-                { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)', active: isNutrientBActive, remaining: nutrientB?.remaining_seconds },
-                { id: 'pump-acid', name: 'pH Down (Acid)', active: isAcidActive, remaining: acidPump?.remaining_seconds },
-                { id: 'valve-irrigation-1', name: 'Irrigation Valve', active: actuators['valve-irrigation-1']?.status === 'ACTIVE', remaining: 0 },
-              ].map((pump) => (
-                <div
-                  key={pump.id}
-                  style={{
-                    backgroundColor: pump.active ? '#F0FDF4' : '#FFFFFF',
-                    border: `1px solid ${pump.active ? '#15803D' : '#E5E7EB'}`,
-                    borderRadius: '12px',
-                    padding: '12px',
-                  }}
-                >
-                  <div style={{ fontSize: '10px', color: '#6B7280', fontWeight: 700, textTransform: 'uppercase' }}>{pump.id}</div>
-                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', margin: '3px 0' }}>{pump.name}</div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: pump.active ? '#15803D' : '#6B7280' }}>
-                      {pump.active ? `INJECTING (${pump.remaining}s)` : 'STANDBY'}
-                    </span>
-                    <button
-                      onClick={() => dosingMode !== 'Off' && onTriggerCommand(pump.id, 8)}
-                      disabled={Boolean(pump.active) || dosingMode === 'Off'}
-                      style={{
-                        padding: '4px 8px',
-                        borderRadius: '6px',
-                        backgroundColor: pump.active || dosingMode === 'Off' ? '#D1D5DB' : '#111827',
-                        color: '#FFFFFF',
-                        border: 'none',
-                        fontSize: '10px',
-                        fontWeight: 700,
-                        cursor: pump.active || dosingMode === 'Off' ? 'default' : 'pointer',
-                      }}
-                    >
-                      Pulse 8s
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FFFFFF', padding: '10px 14px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FFFFFF', padding: '10px 12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <Lock size={13} /> Dosing Mode:
               </span>
               <div style={{ display: 'flex', gap: '4px' }}>
@@ -1071,87 +871,129 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={handlePulseDose}
-              disabled={isDosingPulsing || dosingMode === 'Off'}
-              style={{
-                padding: '14px',
-                borderRadius: '12px',
-                backgroundColor: dosingMode === 'Off' ? '#9CA3AF' : isDosingPulsing ? '#15803D' : '#111827',
-                color: '#FFFFFF',
-                border: 'none',
-                fontWeight: 700,
-                fontSize: '13px',
-                cursor: isDosingPulsing || dosingMode === 'Off' ? 'default' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                marginTop: 'auto',
-              }}
-            >
-              <Droplet size={16} style={{ color: '#76b82a' }} />
-              {isDosingPulsing ? 'Executing 10s Calibrated Dose...' : 'Pulse Dose 10s (Nutrient Skid)'}
-            </button>
-            <div style={{ textAlign: 'center', fontSize: '10px', color: '#9CA3AF' }}>Last manual injection: {lastDoseMsg}</div>
-          </div>
-        )}
-
-        {/* ================= SCREEN 4: SUBSTRATE & ROOTZONE ================= */}
-        {activeScreen === 'substrate' && (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Substrate Root-Zone</h3>
-                <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFacility?.name} · {selectedController?.serial}</div>
+            <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#6B7280' }}>Target EC Setpoint:</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <button onClick={() => setTargetEC((prev) => Math.max(0.6, Number((prev - 0.1).toFixed(1))))} style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, cursor: 'pointer' }}>-</button>
+                  <strong style={{ color: '#15803D', fontSize: '13px' }}>{targetEC.toFixed(1)} mS</strong>
+                  <button onClick={() => setTargetEC((prev) => Math.min(3.5, Number((prev + 0.1).toFixed(1))))} style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, cursor: 'pointer' }}>+</button>
+                </div>
               </div>
-              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                TDR PROBE
-              </span>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {stagePresets.map((st) => (
+                  <button
+                    key={st.label}
+                    onClick={() => { setSelectedStage(st.label); setTargetEC(st.target); }}
+                    style={{
+                      flex: 1,
+                      padding: '5px 2px',
+                      borderRadius: '6px',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: selectedStage === st.label ? '1px solid #15803D' : '1px solid #E5E7EB',
+                      backgroundColor: selectedStage === st.label ? '#F0FDF4' : '#F9FAFB',
+                      color: selectedStage === st.label ? '#15803D' : '#4B5563',
+                    }}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '18px', textAlign: 'center' }}>
-              <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 700, textTransform: 'uppercase', marginBottom: '4px' }}>
-                VOLUMETRIC WATER CONTENT (VWC)
-              </div>
-              <div style={{ fontSize: '38px', fontWeight: 900, color: '#111827', fontFamily: 'monospace' }}>{liveVWC}%</div>
-              <div style={{ fontSize: '11px', color: '#15803D', fontWeight: 600 }}>Optimal Target: 60% – 68%</div>
-              <div style={{ height: '8px', backgroundColor: '#E5E7EB', borderRadius: '999px', marginTop: '12px', overflow: 'hidden' }}>
-                <div style={{ width: `${Math.min(100, Number(liveVWC))}%`, height: '100%', backgroundColor: '#15803D', borderRadius: '999px' }} />
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+              {[
+                { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)' },
+                { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)' },
+                { id: 'pump-acid', name: 'pH Down (Acid)' },
+                { id: 'valve-irrigation-1', name: 'Irrigation Valve' },
+              ].map((pump) => {
+                const st = actuators[pump.id];
+                const isAct = st?.status === 'ACTIVE' && Number(st?.remaining_seconds) > 0;
+                return (
+                  <div key={pump.id} style={{ backgroundColor: isAct ? '#F0FDF4' : '#FFFFFF', border: `1px solid ${isAct ? '#15803D' : '#E5E7EB'}`, borderRadius: '10px', padding: '10px' }}>
+                    <div style={{ fontSize: '9.5px', color: '#6B7280', fontWeight: 700 }}>{pump.id.toUpperCase()}</div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827', margin: '2px 0' }}>{pump.name}</div>
+                    <button
+                      onClick={() => requestPulse(pump.id, pump.name, 8)}
+                      disabled={isAct}
+                      style={{ marginTop: '4px', padding: '4px 8px', borderRadius: '6px', backgroundColor: isAct || isInterlockLocked ? '#CBD5E1' : '#111827', color: '#FFFFFF', border: 'none', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {isAct ? `RUNNING (${st?.remaining_seconds}s)` : 'Pulse 8s'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ textAlign: 'center', fontSize: '10px', color: '#6B7280' }}>Last command: {lastDoseMsg}</div>
+
+            {/* ==================== BELOW: LIVE SENSOR READINGS ==================== */}
+            <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '6px 0 0 0' }}>
+              Sensor Readings ({controllerSensors.length})
+            </h4>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
+              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6B7280', marginBottom: '4px' }}>ELECTRICAL CONDUCTIVITY (EC)</div>
+              <EcGauge ec={rawEC} target={targetEC} lowLimit={1.4} highLimit={2.4} statusColor="green" />
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-                <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 600, marginBottom: '2px' }}>Pore Water EC</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{livePoreEC} mS/cm</div>
-                <div style={{ fontSize: '10px', color: '#15803D', fontWeight: 600 }}>Salt Balance Normal</div>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
+                <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Droplet size={12} color="#0284C7" /> pH Level</div>
+                <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{livePH}</div>
               </div>
-              <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-                <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 600, marginBottom: '2px' }}>Slab Temp</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{liveWaterTemp}°C</div>
-                <div style={{ fontSize: '10px', color: '#15803D', fontWeight: 600 }}>Within Root Range</div>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
+                <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Thermometer size={12} color="#D97706" /> Water Temp</div>
+                <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{liveWaterTemp}°C</div>
               </div>
             </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>AIR TEMP</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{liveTemp}°C</div>
+              </div>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>VPD</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{liveVPD} kPa</div>
+              </div>
+              <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>CO2</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{liveCO2}</div>
+              </div>
+            </div>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
+              <div style={{ fontSize: '10px', color: '#6B7280', fontWeight: 700 }}>VOLUMETRIC WATER CONTENT (VWC)</div>
+              <div style={{ fontSize: '28px', fontWeight: 900, fontFamily: 'monospace' }}>{liveVWC}%</div>
+              <div style={{ fontSize: '10.5px', color: '#15803D', fontWeight: 600 }}>Pore Water EC: {livePoreEC} mS</div>
+            </div>
+
+            {controllerSensors.map((sensor) => (
+              <div key={sensor.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #E5E7EB', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{sensor.name}</div>
+                  <div style={{ fontSize: '10px', fontFamily: 'monospace', color: '#6B7280' }}>{sensor.pin} · {sensor.status}</div>
+                </div>
+                <div style={{ fontSize: '15px', fontWeight: 900, fontFamily: 'monospace', color: '#15803D' }}>
+                  {sensor.value} <span style={{ fontSize: '10.5px', color: '#6B7280' }}>{sensor.unit}</span>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
-        {/* ================= SCREEN 5: ALARMS ================= */}
+        {/* ================= TAB 4: ALARMS ================= */}
         {activeScreen === 'alarms' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Active Alarms</h3>
-                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Edge Safety & Interlock Monitoring</div>
+                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Edge Safety & Threshold Lockouts</div>
               </div>
-              <span style={{
-                fontSize: '10px',
-                fontWeight: 700,
-                backgroundColor: active_alarms.length > 0 ? '#FEE2E2' : '#DCFCE7',
-                color: active_alarms.length > 0 ? '#DC2626' : '#15803D',
-                padding: '2px 8px',
-                borderRadius: '4px',
-              }}>
+              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: active_alarms.length > 0 ? '#FEE2E2' : '#DCFCE7', color: active_alarms.length > 0 ? '#DC2626' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
                 {active_alarms.length > 0 ? `${active_alarms.length} ACTIVE` : 'ALL CLEAR'}
               </span>
             </div>
@@ -1160,9 +1002,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '28px 16px', textAlign: 'center' }}>
                 <CheckCircle size={36} color="#15803D" style={{ margin: '0 auto 8px auto' }} />
                 <div style={{ fontSize: '14px', fontWeight: 700, color: '#111827' }}>No Active Edge Alarms</div>
-                <div style={{ fontSize: '11.5px', color: '#6B7280', marginTop: '4px' }}>
-                  All sensors, dosing pumps, and tanks are operating within safe agronomic limits.
-                </div>
+                <div style={{ fontSize: '11.5px', color: '#6B7280', marginTop: '4px' }}>All IntelliLink gateways and controllers are operating within safe bounds.</div>
               </div>
             ) : (
               active_alarms.map((alarm) => (
@@ -1170,10 +1010,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <div style={{ fontSize: '10px', fontWeight: 800, color: '#DC2626' }}>{alarm.severity}</div>
                   <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', margin: '4px 0' }}>{alarm.code}</div>
                   <div style={{ fontSize: '11.5px', color: '#4B5563', marginBottom: '8px' }}>{alarm.message}</div>
-                  <button
-                    onClick={() => onAcknowledgeAlarm(alarm.alarm_id)}
-                    style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                  >
+                  <button onClick={() => onAcknowledgeAlarm(alarm.alarm_id)} style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
                     Acknowledge Alarm
                   </button>
                 </div>
@@ -1182,143 +1019,38 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= ADD FARM / PLACE SCREEN ================= */}
+        {/* ================= TAB 5: PROFILE ================= */}
+        {activeScreen === 'profile' && (
+          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '14px' }}>
+              <div style={{ fontSize: '16px', fontWeight: 800, color: '#111827' }}>Autogrow SCADA Operator</div>
+              <div style={{ fontSize: '11.5px', color: '#6B7280', marginTop: '2px' }}>Account: meowcryspie · Edge Status: {connectionStatus}</div>
+            </div>
+            <div style={{ padding: '12px', borderRadius: '10px', backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11.5px', color: '#15803D' }}>
+              <ShieldCheck size={16} />
+              IntelliLink TLS Security & Cloud OTA Updates enabled inside standalone mobile APK.
+            </div>
+          </div>
+        )}
+
+        {/* ================= ADD FARM / PLACE ================= */}
         {activeScreen === 'add_farm' && (
           <form onSubmit={handleCreateFarm} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <button
-              type="button"
-              onClick={() => setActiveScreen('farms')}
-              style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: 0 }}
-            >
-              ← Back to Farms
-            </button>
+            <button type="button" onClick={() => setActiveScreen('farms')} style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: 0 }}>← Back to Farms</button>
             <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Add Farm / Place</h3>
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {addFarmError && <div style={{ color: '#DC2626', fontSize: '11.5px', fontWeight: 700 }}>{addFarmError}</div>}
-              <input
-                type="text"
-                placeholder="Farm / Place Name (e.g. Johor Commercial Hydro)"
-                value={newFarmName}
-                onChange={(e) => setNewFarmName(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }}
-              />
-              <input
-                type="text"
-                placeholder="Location (e.g. Kluang, Johor)"
-                value={newFarmLocation}
-                onChange={(e) => setNewFarmLocation(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }}
-              />
-              <input
-                type="text"
-                placeholder="Primary Crop (e.g. Lettuce & Sweet Basil)"
-                value={newFarmCrop}
-                onChange={(e) => setNewFarmCrop(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }}
-              />
-              <input
-                type="text"
-                placeholder="Starter Facility Name"
-                value={newFarmFacilityName}
-                onChange={(e) => setNewFarmFacilityName(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }}
-              />
-              <button
-                type="submit"
-                style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}
-              >
-                Create Farm Estate
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* ================= ADD & LINK CONTROLLER DEVICE SCREEN ================= */}
-        {activeScreen === 'pairing' && (
-          <form onSubmit={handleLinkDevice} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <button
-              type="button"
-              onClick={() => setActiveScreen('farms')}
-              style={{ background: 'none', border: 'none', fontSize: '12px', color: '#15803D', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: 0 }}
-            >
-              ← Cancel
-            </button>
-            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Add & Link Controller Device</h3>
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: '#374151' }}>1. Target Farm</label>
-              <select
-                value={linkFarmObj.id}
-                onChange={(e) => setLinkFarmId(e.target.value)}
-                style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px', backgroundColor: '#FFFFFF' }}
-              >
-                {farms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </select>
-
-              <label style={{ fontSize: '11px', fontWeight: 700, color: '#374151' }}>2. Target Facility</label>
-              <select
-                value={linkFacilityId}
-                onChange={(e) => setLinkFacilityId(e.target.value)}
-                style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px', backgroundColor: '#FFFFFF' }}
-              >
-                {linkFarmObj.structures.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-
-              <label style={{ fontSize: '11px', fontWeight: 700, color: '#374151' }}>3. Controller Model</label>
-              <select
-                value={linkModel}
-                onChange={(e) => setLinkModel(e.target.value as AttachedController['model'])}
-                style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px', backgroundColor: '#FFFFFF' }}
-              >
-                {CONTROLLER_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-
-              <label style={{ fontSize: '11px', fontWeight: 700, color: '#374151' }}>4. Serial & Wi-Fi SSID</label>
-              <input
-                type="text"
-                value={linkSerial}
-                onChange={(e) => setLinkSerial(e.target.value)}
-                placeholder="Controller Serial (e.g. AG-7104-NZ)"
-                style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
-              />
-              <input
-                type="text"
-                value={linkWifi}
-                onChange={(e) => setLinkWifi(e.target.value)}
-                placeholder="Facility Wi-Fi SSID"
-                style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
-              />
-
-              {linkStatusMsg && (
-                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{linkStatusMsg}</div>
-              )}
-
-              <button
-                type="submit"
-                style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}
-              >
-                Save & Link Controller Device
-              </button>
-
-              {linkStatusMsg && (
-                <button
-                  type="button"
-                  onClick={() => setActiveScreen('telemetry')}
-                  style={{ padding: '10px', borderRadius: '10px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Inspect Linked Controller & Sensors ›
-                </button>
-              )}
-            </div>
-
-            <div style={{ padding: '12px', borderRadius: '10px', backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11.5px', color: '#15803D' }}>
-              <ShieldCheck size={16} />
-              Encrypted TLS 1.3 token synced with SCADA digital twin.
+              <input type="text" placeholder="Farm / Place Name" value={newFarmName} onChange={(e) => setNewFarmName(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
+              <input type="text" placeholder="Location" value={newFarmLocation} onChange={(e) => setNewFarmLocation(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
+              <input type="text" placeholder="Primary Crop" value={newFarmCrop} onChange={(e) => setNewFarmCrop(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
+              <input type="text" placeholder="First Facility Name" value={newFarmFacilityName} onChange={(e) => setNewFarmFacilityName(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
+              <button type="submit" style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}>Create Farm Estate</button>
             </div>
           </form>
         )}
       </div>
 
-      {/* Bottom Phone App Navigation Bar */}
+      {/* Bottom 5-Tab Bar: Device | Yield | Farms | Alarms | Profile */}
       <div style={{
         height: '54px',
         backgroundColor: '#FFFFFF',
@@ -1331,11 +1063,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         color: '#6B7280',
       }}>
         {[
-          { id: 'farms', label: 'Farms', icon: <Layers size={17} />, match: ['farms', 'facilities', 'controllers', 'add_farm', 'pairing'] },
-          { id: 'telemetry', label: 'Sensors', icon: <Activity size={17} />, match: ['telemetry'] },
-          { id: 'dosing', label: 'Dosing', icon: <Droplet size={17} />, match: ['dosing'] },
-          { id: 'substrate', label: 'Substrate', icon: <Sun size={17} />, match: ['substrate'] },
+          { id: 'device', label: 'Device', icon: <Cpu size={17} />, match: ['device'] },
+          { id: 'yield', label: 'Yield', icon: <TrendingUp size={17} />, match: ['yield'] },
+          {
+            id: 'farms',
+            label: 'Farms',
+            icon: <Layers size={17} />,
+            match: ['farms', 'facilities', 'controllers', 'controller_detail', 'add_farm', 'link_controller'],
+          },
           { id: 'alarms', label: `Alarms (${active_alarms.length})`, icon: <Bell size={17} />, match: ['alarms'] },
+          { id: 'profile', label: 'Profile', icon: <User size={17} />, match: ['profile'] },
         ].map((tab) => {
           const isAct = tab.match.includes(activeScreen);
           return (
@@ -1364,6 +1101,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           );
         })}
       </div>
+
+      {/* Two-Step Hardware Safety Confirmation Modal */}
+      {pendingPulse && (
+        <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '18px', zIndex: 60 }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', padding: '16px', width: '100%', border: '1px solid #CBD5E1' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px', fontWeight: 800, fontSize: '14px', color: '#111827' }}>
+              <ShieldCheck size={18} color="#15803D" />
+              Confirm Bounded Pump Pulse
+            </div>
+            <div style={{ fontSize: '12px', color: '#4B5563', marginBottom: '12px' }}>
+              Pulse <strong>{pendingPulse.label}</strong> on <strong>{selectedController?.serial}</strong> for <strong>{pendingPulse.durationSec}s</strong>?
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button onClick={() => setPendingPulse(null)} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', backgroundColor: '#FFFFFF', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Cancel</button>
+              <button onClick={confirmPulse} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: '#15803D', color: '#FFFFFF', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Confirm Pulse</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ height: '18px', backgroundColor: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <div style={{ width: '110px', height: '4px', borderRadius: '999px', backgroundColor: '#1F2937' }} />
@@ -1406,19 +1162,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Smartphone size={15} color="#76b82a" />
           <span style={{ fontSize: '12px', fontWeight: 700, color: '#F8FAFC' }}>Phone Simulator</span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ fontSize: '11px', color: '#94A3B8', fontWeight: 600 }}>Versions:</span>
-          <a href="https://meowcryspie.github.io/farmgrow/" target="_blank" rel="noreferrer" style={{ padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, backgroundColor: '#0F172A', color: '#94A3B8', border: '1px solid #334155', textDecoration: 'none' }}>
-            v1.0 Farmgrow ↗
-          </a>
-          <a href="https://meowcryspie.github.io/autogrow-web/#app" target="_blank" rel="noreferrer" style={{ padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, backgroundColor: '#0F172A', color: '#94A3B8', border: '1px solid #334155', textDecoration: 'none' }}>
-            v2.0 Web ↗
-          </a>
-          <span style={{ padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, backgroundColor: '#15803D', color: '#FFFFFF', border: '1px solid #76b82a' }}>
-            v3.0 Live Edge
-          </span>
         </div>
 
         <div style={{ display: 'flex', gap: '6px' }}>

@@ -18,7 +18,7 @@ import {
   AlertTriangle,
   X
 } from 'lucide-react';
-import { FarmDigitalTwinMap, TileStructure, FARMS_DATA, FarmLocationData } from './FarmDigitalTwinMap';
+import { FarmDigitalTwinMap, TileStructure, FARMS_DATA, FarmLocationData, ensureControllers } from './FarmDigitalTwinMap';
 import { ExecutiveAnalyticsDashboard } from './ExecutiveAnalyticsDashboard';
 import { FarmOutputAnalytics } from './FarmOutputAnalytics';
 import { DoseSuggestions } from './DoseSuggestions';
@@ -864,37 +864,56 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
               border: '1px solid #E2E8F0',
               padding: '24px'
             }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', marginBottom: '8px' }}>
-                Autogrow Controller Fleet & Hardware Inventory · {currentFarm.name}
-              </h2>
-              <p style={{ fontSize: '13px', color: '#64748B', marginBottom: '20px' }}>
-                Manage all paired Autogrow EC Mini controllers, MultiGrow MGC-Pro hubs, and peristaltic pump stations for this farm estate.
-              </p>
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '12px',
+                padding: '14px 16px',
+                borderRadius: '10px',
+                backgroundColor: '#0F172A',
+                color: '#FFFFFF',
+                marginBottom: '18px'
+              }}>
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: '#34D399', fontFamily: 'monospace' }}>
+                    INTELLILINK RASPBERRY PI GATEWAY · USB / INLINE BRIDGE
+                  </div>
+                  <h2 style={{ fontSize: '17px', fontWeight: 800, margin: '4px 0 2px 0' }}>
+                    Hardware Fleet · {currentFarm.name}
+                  </h2>
+                  <div style={{ fontSize: '12px', color: '#94A3B8' }}>
+                    Live USB/Inline controller inventory bridged via Edge Engine. High/Low threshold alarms lock out dosing automatically.
+                  </div>
+                </div>
+                <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', padding: '4px 10px', borderRadius: '6px', backgroundColor: 'rgba(16, 185, 129, 0.18)', color: '#34D399' }}>
+                  GATEWAY ONLINE
+                </span>
+              </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
-                {[
-                  { model: 'Autogrow EC Mini Rev 3', serial: 'EM-4401-MY', zone: 'NFT Hydro Channel A', ip: '192.168.10.51', rssi: '-62 dBm', ec: '1.65 mS', status: 'ONLINE' },
-                  { model: 'Autogrow EC Mini Rev 3', serial: 'EM-4402-MY', zone: 'NFT Hydro Channel B', ip: '192.168.10.52', rssi: '-66 dBm', ec: '1.52 mS', status: 'ATTENTION' },
-                  { model: 'MultiGrow MGC-Pro 16-Ch', serial: 'AG-8841-NZ', zone: 'Venlo Glasshouse Bay 1', ip: '192.168.10.45', rssi: '-52 dBm', ec: '2.35 mS', status: 'ONLINE' },
-                  { model: 'MultiGrow MGC-Pro 16-Ch', serial: 'AG-8842-NZ', zone: 'Venlo Glasshouse Bay 2', ip: '192.168.10.46', rssi: '-55 dBm', ec: '2.40 mS', status: 'ONLINE' },
-                  { model: 'Autogrow EC Mini Skid', serial: 'EM-4400-HQ', zone: 'Central Fertigation Tanks', ip: '192.168.10.40', rssi: '-48 dBm', ec: '2.80 mS', status: 'ONLINE' },
-                  { model: 'IntelliDose Hub', serial: 'ID-9901-NZ', zone: 'Seedling Nursery', ip: '192.168.10.35', rssi: '-45 dBm', ec: '1.20 mS', status: 'ONLINE' }
-                ].map((c, idx) => (
-                  <div key={idx} style={{ padding: '16px', borderRadius: '8px', border: '1px solid #E2E8F0', backgroundColor: '#F8FAFC' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                      <span style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{c.model}</span>
-                      <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: c.status === 'ONLINE' ? '#10B981' : '#F59E0B' }}>
-                        {c.status}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>Zone: <strong>{c.zone}</strong></div>
-                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#94A3B8' }}>Serial: {c.serial} · IP: {c.ip}</div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #E2E8F0', fontSize: '11px' }}>
-                      <span>Wi-Fi Signal: <strong>{c.rssi}</strong></span>
-                      <span>Live EC: <strong style={{ color: '#10B981' }}>{c.ec}</strong></span>
-                    </div>
-                  </div>
-                ))}
+                {currentFarm.structures.flatMap((struct) =>
+                  ensureControllers(struct).map((c, idx) => {
+                    const isAttn = c.status === 'ATTENTION';
+                    return (
+                      <div key={`${struct.id}-${c.id || c.serial}-${idx}`} style={{ padding: '16px', borderRadius: '8px', border: `1px solid ${isAttn ? '#FCD34D' : '#E2E8F0'}`, backgroundColor: isAttn ? '#FFFBEB' : '#F8FAFC' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                          <span style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{c.model}</span>
+                          <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#B45309' : '#10B981' }}>
+                            {isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>Facility: <strong>{struct.name}</strong> ({struct.zone})</div>
+                        <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B' }}>Serial: {c.serial} · IP: {c.ipAddress} · Bridge: {c.wifiSSID}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #E2E8F0', fontSize: '11px' }}>
+                          <span>Signal: <strong>{c.rssi} dBm</strong> · {c.sensors?.length || 4} Probes</span>
+                          <span>Live EC: <strong style={{ color: '#10B981' }}>{struct.metrics.ec.toFixed(2)} mS</strong></span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
