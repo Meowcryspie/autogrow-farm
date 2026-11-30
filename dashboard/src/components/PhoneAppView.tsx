@@ -21,6 +21,7 @@ import {
   Pencil,
   Trash2,
   QrCode,
+  X,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
 import { FarmOneDrawing } from './graphics/FarmOneDrawing';
@@ -179,6 +180,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   }, [activeScreen, isDeepScreen, navHistory]);
 
   useEffect(() => {
+    setShowAddFacForm(false);
+    setShowAddGw(false);
+    setShowYieldCalc(false);
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
 
@@ -584,7 +588,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             goBack();
           }
         }}
-        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', paddingBottom: isDeepScreen ? '78px' : '8px' }}
+        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', paddingBottom: isDeepScreen && ['facilities', 'controllers'].includes(activeScreen) ? '132px' : (isDeepScreen || ['farms', 'device', 'yield'].includes(activeScreen)) ? '78px' : '12px' }}
       >
 
         {/* ================= TAB 1: DEVICE (GATEWAYS CRUD) ================= */}
@@ -599,13 +603,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 {gateways.length} GATEWAYS
               </span>
             </div>
-
-            <button
-              onClick={() => setShowAddGw((v) => !v)}
-              style={{ backgroundColor: '#15803D', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-            >
-              <Plus size={14} /> Add IntelliLink Gateway
-            </button>
 
             {showAddGw && (
               <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -672,13 +669,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {activeScreen === 'yield' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Farm Yield & Calculator</h3>
-
-            <button
-              onClick={() => setShowYieldCalc((v) => !v)}
-              style={{ backgroundColor: '#15803D', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-            >
-              <Plus size={14} /> {showYieldCalc ? 'Close Harvest Calculator' : 'Record Harvest Batch'}
-            </button>
 
             {showYieldCalc && (
               <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -749,14 +739,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 {connectionStatus === 'CONNECTED' ? 'LIVE EDGE' : 'SAFE DEMO'}
               </div>
             </div>
-
-            <button
-              onClick={() => navigateTo('add_farm')}
-              style={{ backgroundColor: '#15803D', color: '#FFFFFF', padding: '11px', borderRadius: '12px', fontWeight: 700, fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', border: 'none', cursor: 'pointer' }}
-            >
-              <Plus size={16} />
-              Add Farm / Place
-            </button>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
@@ -852,13 +834,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
               <div style={{ fontSize: '11.5px', color: '#6B7280' }}>{selectedFarm.location} · {selectedFarm.structures.length} Facilities</div>
             </div>
-
-            <button
-              onClick={() => setShowAddFacForm((v) => !v)}
-              style={{ backgroundColor: '#15803D', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-            >
-              <Plus size={14} /> Add Facility
-            </button>
 
             {showAddFacForm && (
               <form onSubmit={handleCreateFacility} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -966,12 +941,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFarm.name} › {selectedFacility.name}</div>
             </div>
 
-            <button
-              onClick={() => navigateTo('link_controller')}
-              style={{ backgroundColor: '#111827', color: '#FFFFFF', padding: '10px', borderRadius: '10px', fontWeight: 700, fontSize: '12px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-            >
-              <QrCode size={14} color="#34D399" /> Scan QR / Link Controller (IntelliLink)
-            </button>
+            {facilityControllers.length === 0 && (
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '16px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+                <QrCode size={18} color="#15803D" />
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#111827' }}>Tap + below to Scan QR & Link Controller</div>
+              </div>
+            )}
 
             {facilityControllers.map((ctrl) => {
               const key = ctrl.id || ctrl.serial;
@@ -1373,34 +1348,113 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         )}
       </div>
 
-      {/* Floating Bottom-Right One-Hand Back Button (only shown when deep inside a Place/Facility/Controller) */}
-      {isDeepScreen && (
-        <button
-          type="button"
-          onClick={goBack}
-          aria-label={`Back to ${prevScreenLabel}`}
+      {/* Bottom-Right Authenticator-Style Dual Floating Cluster (Back when deep + Add when page supports adding) */}
+      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'device', 'yield'].includes(activeScreen)) && (
+        <div
           style={{
             position: 'absolute',
             right: '14px',
             bottom: '84px',
-            height: '42px',
-            padding: '0 14px',
-            borderRadius: '999px',
-            backgroundColor: '#0F172A',
-            border: '1px solid #334155',
-            color: '#FFFFFF',
             display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
-            cursor: 'pointer',
+            flexDirection: 'column',
+            alignItems: 'flex-end',
+            gap: '8px',
             zIndex: 45,
           }}
         >
-          <ArrowLeft size={15} color="#34D399" />
-          <span style={{ fontSize: '12.5px', fontWeight: 800 }}>Back</span>
-          <span style={{ fontSize: '11px', fontWeight: 700, color: '#94A3B8' }}>· {prevScreenLabel}</span>
-        </button>
+          {isDeepScreen && (
+            <button
+              type="button"
+              onClick={goBack}
+              aria-label={`Back to ${prevScreenLabel}`}
+              style={{
+                height: '40px',
+                padding: '0 13px',
+                borderRadius: '13px',
+                backgroundColor: '#0F172A',
+                border: '1px solid #334155',
+                color: '#FFFFFF',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
+                cursor: 'pointer',
+              }}
+            >
+              <ArrowLeft size={15} color="#34D399" />
+              <span style={{ fontSize: '12px', fontWeight: 800 }}>Back</span>
+            </button>
+          )}
+          {['farms', 'facilities', 'controllers', 'device', 'yield'].includes(activeScreen) && (() => {
+            const isOpen =
+              (activeScreen === 'facilities' && showAddFacForm) ||
+              (activeScreen === 'device' && showAddGw) ||
+              (activeScreen === 'yield' && showYieldCalc);
+            const label =
+              activeScreen === 'farms'
+                ? 'Add Farm / Place'
+                : activeScreen === 'facilities'
+                  ? isOpen
+                    ? 'Close Add Facility Form'
+                    : 'Add Facility'
+                  : activeScreen === 'controllers'
+                    ? 'Scan QR / Link Controller'
+                    : activeScreen === 'device'
+                      ? isOpen
+                        ? 'Close Add Gateway Form'
+                        : 'Add IntelliLink Gateway'
+                      : isOpen
+                        ? 'Close Harvest Calculator'
+                        : 'Record Harvest Batch';
+            const handleAddClick = () => {
+              if (activeScreen === 'farms') {
+                navigateTo('add_farm');
+              } else if (activeScreen === 'facilities') {
+                setShowAddFacForm((v) => {
+                  const next = !v;
+                  if (next) bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  return next;
+                });
+              } else if (activeScreen === 'controllers') {
+                navigateTo('link_controller');
+              } else if (activeScreen === 'device') {
+                setShowAddGw((v) => {
+                  const next = !v;
+                  if (next) bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  return next;
+                });
+              } else if (activeScreen === 'yield') {
+                setShowYieldCalc((v) => {
+                  const next = !v;
+                  if (next) bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  return next;
+                });
+              }
+            };
+            return (
+              <button
+                type="button"
+                onClick={handleAddClick}
+                aria-label={label}
+                style={{
+                  width: '46px',
+                  height: '46px',
+                  borderRadius: '14px',
+                  backgroundColor: isOpen ? '#334155' : '#15803D',
+                  border: `1px solid ${isOpen ? '#475569' : '#166534'}`,
+                  color: '#FFFFFF',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
+                  cursor: 'pointer',
+                }}
+              >
+                {isOpen ? <X size={19} color="#FFFFFF" /> : <Plus size={20} color="#FFFFFF" />}
+              </button>
+            );
+          })()}
+        </div>
       )}
 
       {/* Bottom 5-Tab Bar */}
