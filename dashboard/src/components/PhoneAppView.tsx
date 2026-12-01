@@ -551,7 +551,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
   const phoneContent = (
     <div style={{
-      width: isStandaloneMobile ? '100%' : `${currentFrame.width}px`,
+      width: isStandaloneMobile ? '100%' : `min(${currentFrame.width}px, 100%)`,
       height: isStandaloneMobile ? '100%' : `${currentFrame.height}px`,
       maxWidth: '100%',
       backgroundColor: '#FFFFFF',
@@ -564,6 +564,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       overflow: 'hidden',
       userSelect: 'none',
       margin: '0 auto',
+      boxSizing: 'border-box',
     }}>
       {!isStandaloneMobile && (
         <div style={{
@@ -629,7 +630,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             goBack();
           }
         }}
-        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', paddingBottom: isDeepScreen && ['facilities', 'controllers'].includes(activeScreen) ? '132px' : (isDeepScreen || ['farms', 'yield'].includes(activeScreen)) ? '78px' : '12px' }}
+        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', overflowX: 'hidden', paddingBottom: isDeepScreen && ['facilities', 'controllers'].includes(activeScreen) ? '156px' : (isDeepScreen || ['farms', 'yield'].includes(activeScreen)) ? '100px' : '28px' }}
       >
 
         {/* ================= TAB 1: TRENDS (EC / PH / VPD + INTELLILINK SCHEMATIC) ================= */}
@@ -718,12 +719,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Farm Yield & Calculator</h3>
 
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                <select value={selectedFarm.id} onChange={(e) => { setSelectedFarmId(e.target.value); setYieldCropFilter('ALL'); }} style={{ padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700 }}>
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+                <select value={selectedFarm.id} onChange={(e) => { setSelectedFarmId(e.target.value); setYieldCropFilter('ALL'); }} style={{ width: '100%', minWidth: 0, padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700, textOverflow: 'ellipsis' }}>
                   {farms.map((f) => <option key={f.id} value={f.id}>{f.name.split(' ')[0]}</option>)}
                 </select>
-                <select value={yieldCropFilter} onChange={(e) => setYieldCropFilter(e.target.value)} style={{ padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700 }}>
+                <select value={yieldCropFilter} onChange={(e) => setYieldCropFilter(e.target.value)} style={{ width: '100%', minWidth: 0, padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700, textOverflow: 'ellipsis' }}>
                   <option value="ALL">All Crops</option>
                   {Array.from(new Set(selectedFarm.structures.map((s) => s.crop))).map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
@@ -749,7 +750,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             {showYieldCalc && (
               <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <input type="text" placeholder="Crop Name" value={yCrop} onChange={(e) => setYCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                   <input type="number" placeholder="Total kg" value={yKg} onChange={(e) => setYKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                   <input type="number" placeholder="Area m²" value={yArea} onChange={(e) => setYArea(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                   <input type="number" placeholder="Grade A kg" value={yGradeAKg} onChange={(e) => setYGradeAKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
@@ -824,18 +825,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
         {/* ================= TAB 3 (DEFAULT MAIN): MY FARMS + RENAME/DELETE ================= */}
         {activeScreen === 'farms' && (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
+          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ minWidth: 0, flex: '1 1 140px' }}>
                 <h3 style={{ fontSize: '24px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0', letterSpacing: '-0.02em' }}>
                   My farms
                 </h3>
                 <div style={{ fontSize: '11.5px', color: '#15803D', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#15803D' }} />
+                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#15803D', flexShrink: 0 }} />
                   IntelliLink Telemetry Active
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setShowFarmsGuide((v) => !v)}
@@ -878,7 +879,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '11px', color: '#6B7280', fontWeight: 500 }}>Farms</div>
                 <div style={{ fontSize: '20px', fontWeight: 800, color: '#111827', fontFamily: 'monospace' }}>{farms.length}</div>
@@ -896,12 +897,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               const hasAttn = farm.structures.some((st) => st.controller.status === 'ATTENTION');
               const isEd = editingFarmId === farm.id;
               return (
-                <div key={farm.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '14px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+                <div key={farm.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '14px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
                   <div onClick={() => handleOpenFarm(farm.id, idx)} style={{ cursor: 'pointer' }}>
                     <div style={{ width: '100%', maxWidth: '240px', margin: '0 auto 8px auto' }}>
                       {farm.id === 'farm-genting-02' || idx % 2 === 1 ? <FarmTwoDrawing /> : <FarmOneDrawing />}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
                       <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7', color: hasAttn ? '#B45309' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
                         {hasAttn ? '1 ATTENTION' : 'ALL ONLINE'}
                       </span>
@@ -910,7 +911,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>{farm.name}</h4>
                     <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '6px' }}>{farm.stats.crop}</div>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', color: '#4B5563', borderTop: '1px solid #F3F4F6', paddingTop: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', fontSize: '11.5px', color: '#4B5563', borderTop: '1px solid #F3F4F6', paddingTop: '8px' }}>
                     <span>{farm.structures.length} Facilities · {ctrlCount} Ctrl</span>
                     <div style={{ display: 'flex', gap: '6px' }}>
                       <button
@@ -966,9 +967,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {activeScreen === 'facilities' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
-                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>FACILITIES</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0, flex: '1 1 150px', minWidth: 0 }}>{selectedFarm.name}</h3>
+                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px', flexShrink: 0 }}>FACILITIES</span>
               </div>
               <div style={{ fontSize: '11.5px', color: '#6B7280' }}>{selectedFarm.location} · {selectedFarm.structures.length} Facilities</div>
             </div>
@@ -1075,9 +1076,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {activeScreen === 'controllers' && selectedFacility && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>Controllers</h3>
-                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px' }}>CONTROLLERS</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0, flex: '1 1 140px', minWidth: 0 }}>Controllers</h3>
+                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px', flexShrink: 0 }}>CONTROLLERS</span>
               </div>
               <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFarm.name} › {selectedFacility.name}</div>
             </div>
@@ -1103,13 +1104,13 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     onClick={() => setExpandedCtrlId(isExp ? null : key)}
                     style={{ cursor: 'pointer' }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>{ctrl.model}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '4px' }}>
+                      <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827', minWidth: 0, flex: '1 1 130px' }}>{ctrl.model}</span>
                       <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{ctrl.status}</span>
                     </div>
-                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px' }}>Serial: {ctrl.serial} · IntelliLink Bridged</div>
+                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px', wordBreak: 'break-word' }}>Serial: {ctrl.serial} · IntelliLink Bridged</div>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
                     <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>{ctrl.ipAddress} · {ctrl.rssi} dBm</span>
                     <button
                       type="button"
@@ -1126,9 +1127,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   {isExp && (
                     <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       <div style={{ backgroundColor: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                           <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#111827' }}>IntelliLink · IL-PI-01</span>
-                          <div style={{ display: 'flex', gap: '4px' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                             <button
                               onClick={() => setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: `Re-scanned ${ctrl.serial} · probes nominal` }, ...prev])}
                               style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '2px 6px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
@@ -1231,11 +1232,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ backgroundColor: '#0F172A', borderRadius: '12px', padding: '12px', color: '#FFFFFF' }}>
               <div style={{ fontSize: '10px', color: '#94A3B8', marginBottom: '2px' }}>{selectedFarm.name} › {selectedFacility.name}</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: 800 }}>{selectedController.model}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                <span style={{ fontSize: '14px', fontWeight: 800, minWidth: 0, flex: '1 1 130px' }}>{selectedController.model}</span>
                 <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#34D399' }}>{selectedController.serial}</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
                 <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', backgroundColor: isInterlockLocked ? '#FEE2E2' : '#065F46', color: isInterlockLocked ? '#DC2626' : '#34D399' }}>
                   {dosingMode === 'Off' ? 'LOCKED (OFF)' : isThresholdLocked ? 'ALARM LOCKOUT · PAUSED' : 'INTELLILINK SAFE'}
                 </span>
@@ -1250,23 +1251,23 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             {showConfigWiring && (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', padding: '12px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '9px' }}>
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', padding: '12px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '9px', overflow: 'hidden' }}>
                 <div style={{ fontWeight: 800, color: '#0F172A' }}>Hardware Settings, Day/Night & Irrigation</div>
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {(['Sequential', 'Proportional'] as const).map((p) => (
-                    <button key={p} onClick={() => setDosingPattern(p)} style={{ flex: 1, padding: '5px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: dosingPattern === p ? '#ECFDF5' : '#F8FAFC', color: dosingPattern === p ? '#15803D' : '#475569', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}>
+                    <button key={p} onClick={() => setDosingPattern(p)} style={{ flex: '1 1 100px', padding: '5px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: dosingPattern === p ? '#ECFDF5' : '#F8FAFC', color: dosingPattern === p ? '#15803D' : '#475569', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}>
                       {p}
                     </button>
                   ))}
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                   <span>EC Limits: {alarmLimits.ecLow.toFixed(1)} – {alarmLimits.ecHigh.toFixed(1)} mS</span>
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number(Math.max(l.ecLow + 0.2, l.ecHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>-</button>
                     <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number(Math.min(5.0, l.ecHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+</button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                   <span>Mix Wait Between Doses: <strong>{doseIntervalSec}s</strong></span>
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button onClick={() => setDoseIntervalSec((s) => Math.max(30, s - 30))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>-30s</button>
@@ -1278,8 +1279,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <div style={{ fontSize: '10.5px', color: '#475569' }}>
                     Lights On {dayNightCfg.dayStart} – {dayNightCfg.dayStop} · Night Food Target: <strong>{dayNightCfg.nightEcTarget.toFixed(1)} mS</strong>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                    <div style={{ display: 'flex', gap: '4px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                       <button onClick={() => setDayNightCfg((c) => ({ ...c, nightEcTarget: Number(Math.max(0.6, c.nightEcTarget - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>-Night EC</button>
                       <button onClick={() => setDayNightCfg((c) => ({ ...c, nightEcTarget: Number(Math.min(3.5, c.nightEcTarget + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+Night EC</button>
                     </div>
@@ -1293,20 +1294,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 </div>
                 <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div style={{ fontWeight: 800, color: '#0F172A' }}>Watering Schedule (Irrigation Valves)</div>
-                  <div style={{ display: 'flex', gap: '4px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                     {(['Single', 'Sequential', 'Independent'] as const).map((m) => (
                       <button
                         key={m}
                         onClick={() => setIrrigationCfg((c) => ({ ...c, mode: m }))}
-                        style={{ flex: 1, padding: '4px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: irrigationCfg.mode === m ? '#EFF6FF' : '#F8FAFC', color: irrigationCfg.mode === m ? '#0284C7' : '#475569', fontWeight: 700, fontSize: '10px', cursor: 'pointer' }}
+                        style={{ flex: '1 1 70px', padding: '4px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: irrigationCfg.mode === m ? '#EFF6FF' : '#F8FAFC', color: irrigationCfg.mode === m ? '#0284C7' : '#475569', fontWeight: 700, fontSize: '10px', cursor: 'pointer' }}
                       >
                         {m}
                       </button>
                     ))}
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                     <span>Zones: <strong>{irrigationCfg.stations}</strong> · Run: <strong>{irrigationCfg.durationSec}s</strong></span>
-                    <div style={{ display: 'flex', gap: '4px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                       <button onClick={() => setIrrigationCfg((c) => ({ ...c, stations: (c.stations % 4) + 1 }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>Zone+</button>
                       <button onClick={() => setIrrigationCfg((c) => ({ ...c, durationSec: c.durationSec >= 180 ? 30 : c.durationSec + 30 }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+30s</button>
                       <button
@@ -1318,16 +1319,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     </div>
                   </div>
                 </div>
-                <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                   <button
                     onClick={() => setBuzzerMuted((m) => !m)}
-                    style={{ flex: 1, padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: buzzerMuted ? '#FEF3C7' : '#F8FAFC', color: buzzerMuted ? '#92400E' : '#334155', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}
+                    style={{ flex: '1 1 110px', padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: buzzerMuted ? '#FEF3C7' : '#F8FAFC', color: buzzerMuted ? '#92400E' : '#334155', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}
                   >
                     {buzzerMuted ? 'Box Buzzer Muted' : 'Mute Box Buzzer'}
                   </button>
                   <button
                     onClick={() => setCalibFeedback('2-pt pH calibration guide: Rinse probe -> 7.0 buffer -> 4.0 buffer -> EC 2.77 check.')}
-                    style={{ flex: 1, padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', color: '#0F172A', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}
+                    style={{ flex: '1 1 110px', padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', color: '#0F172A', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}
                   >
                     Calibrate Probes
                   </button>
@@ -1356,11 +1357,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FFFFFF', padding: '10px 12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', backgroundColor: '#FFFFFF', padding: '10px 12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <Lock size={13} /> Dosing Mode:
               </span>
-              <div style={{ display: 'flex', gap: '4px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                 {(['Auto', 'Manual', 'Off'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -1382,8 +1383,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             </div>
 
-            <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
                 <span style={{ fontSize: '11px', fontWeight: 700, color: '#6B7280' }}>Plant Food Target (EC):</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <button onClick={() => setTargetEC((prev) => Math.max(0.6, Number((prev - 0.1).toFixed(1))))} style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, cursor: 'pointer' }}>-</button>
@@ -1391,13 +1392,13 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <button onClick={() => setTargetEC((prev) => Math.min(3.5, Number((prev + 0.1).toFixed(1))))} style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, cursor: 'pointer' }}>+</button>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: '6px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                 {stagePresets.map((st) => (
                   <button
                     key={st.label}
                     onClick={() => { setSelectedStage(st.label); setTargetEC(st.target); }}
                     style={{
-                      flex: 1,
+                      flex: '1 1 56px',
                       padding: '5px 2px',
                       borderRadius: '6px',
                       fontSize: '10.5px',
@@ -1414,7 +1415,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
               {[
                 { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)' },
                 { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)' },
@@ -1452,7 +1453,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <EcGauge ec={rawEC} target={targetEC} lowLimit={1.4} highLimit={2.4} statusColor="green" />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
                 <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Droplet size={12} color="#0284C7" /> Water Balance (pH)</div>
                 <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{livePH}</div>
@@ -1467,7 +1468,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>AIR TEMP</div>
                 <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{liveTemp}°C</div>
@@ -1529,7 +1530,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 ))}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                   <div style={{ fontSize: '10px', color: '#6B7280' }}>{alarmTimeframe} Events</div>
                   <div style={{ fontSize: '16px', fontWeight: 800 }}>{filteredHist.length + active_alarms.length}</div>
@@ -1639,9 +1640,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowWalkthrough((v) => !v)}>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>On-Site Walkthrough (New Staff Guide)</span>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showWalkthrough ? 'Hide' : 'Open'}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', cursor: 'pointer' }} onClick={() => setShowWalkthrough((v) => !v)}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A', minWidth: 0, flex: '1 1 160px' }}>On-Site Walkthrough (New Staff Guide)</span>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D', flexShrink: 0 }}>{showWalkthrough ? 'Hide' : 'Open'}</span>
               </div>
               {showWalkthrough && (
                 <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '5px' }}>
@@ -1653,9 +1654,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowRecipeManual((v) => !v)}>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#15803D' }}>Recipe Manual (All Crop Libraries)</span>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showRecipeManual ? 'Hide' : 'Open'}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', cursor: 'pointer' }} onClick={() => setShowRecipeManual((v) => !v)}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#15803D', minWidth: 0, flex: '1 1 160px' }}>Recipe Manual (All Crop Libraries)</span>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D', flexShrink: 0 }}>{showRecipeManual ? 'Hide' : 'Open'}</span>
               </div>
               {showRecipeManual && (
                 <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -1892,6 +1893,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       minHeight: 'calc(100vh - 60px)',
       backgroundColor: '#0F172A',
       background: 'radial-gradient(circle at 50% 20%, #1E293B 0%, #0F172A 100%)',
+      overflowX: 'hidden',
+      width: '100%',
+      boxSizing: 'border-box',
     }}>
       <div style={{
         maxWidth: '740px',
@@ -1943,8 +1947,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         </div>
       </div>
 
-      <div style={{ transform: `scale(${zoomScale / 100})`, transformOrigin: 'top center', display: 'flex', justifyContent: 'center', paddingBottom: '40px' }}>
-        {phoneContent}
+      <div style={{ width: '100%', maxWidth: '100%', display: 'flex', justifyContent: 'center', overflow: 'hidden', paddingBottom: '40px' }}>
+        <div style={{ zoom: zoomScale / 100, display: 'flex', justifyContent: 'center', maxWidth: '100%' }}>
+          {phoneContent}
+        </div>
       </div>
     </div>
   );
