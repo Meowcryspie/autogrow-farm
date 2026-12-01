@@ -12,7 +12,7 @@ import {
   Smartphone,
   ShieldCheck,
   ArrowLeft,
-  Cpu,
+  Activity,
   Lock,
   TrendingUp,
   User,
@@ -21,6 +21,8 @@ import {
   Pencil,
   Trash2,
   QrCode,
+  RefreshCw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
@@ -53,7 +55,7 @@ interface PhoneAppViewProps {
 }
 
 type MobileScreen =
-  | 'device'
+  | 'trends'
   | 'yield'
   | 'farms'
   | 'alarms'
@@ -121,9 +123,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     [facilityControllers, selectedControllerKey]
   );
 
-  const ROOT_SCREENS: readonly MobileScreen[] = ['device', 'yield', 'farms', 'alarms', 'profile'];
+  const ROOT_SCREENS: readonly MobileScreen[] = ['trends', 'yield', 'farms', 'alarms', 'profile'];
   const SCREEN_LABELS: Record<MobileScreen, string> = {
-    device: 'Device',
+    trends: 'Trends',
     yield: 'Yield',
     farms: 'Farms',
     alarms: 'Alarms',
@@ -181,7 +183,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
   useEffect(() => {
     setShowAddFacForm(false);
-    setShowAddGw(false);
     setShowYieldCalc(false);
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
@@ -213,13 +214,27 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [linkPiId, setLinkPiId] = useState('IL-PI-01');
   const [linkPort, setLinkPort] = useState('USB-1');
 
-  // Gateways CRUD (clean IDs)
-  const [gateways, setGateways] = useState(() =>
+  // Gateways & Trends/Logs/Tasks/Alarms History
+  const [gateways] = useState(() =>
     farms.map((f, i) => ({ id: `IL-PI-0${i + 1}`, name: `IntelliLink Gateway #0${i + 1}`, farmId: f.id, ip: `192.168.${10 + i * 10}.2` }))
   );
-  const [showAddGw, setShowAddGw] = useState(false);
-  const [newGwId, setNewGwId] = useState('');
-  const [newGwName, setNewGwName] = useState('');
+  const [trendsTimeframe, setTrendsTimeframe] = useState<'24H' | '7D'>('24H');
+  const [gatewayLogs, setGatewayLogs] = useState([
+    { id: 'gl-1', pi: 'IL-PI-01', ts: '08:42', level: 'OK', msg: 'TLS heartbeat OK · polling serial channels' },
+    { id: 'gl-2', pi: 'IL-PI-01', ts: '08:39', level: 'WARN', msg: 'Inline-1 threshold lockout triggered' },
+  ]);
+  const [siteTasks, setSiteTasks] = useState([
+    { id: 'st-1', title: 'Calibrate Glass pH Electrode (4.0/7.0)', due: 'Due in 3 days', done: false },
+    { id: 'st-2', title: 'Top up Nutrient Stock Tank A', due: 'Completed 07:30', done: true },
+  ]);
+  const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
+  const [alarmSubTab, setAlarmSubTab] = useState<'active' | 'history'>('active');
+  const [alarmTimeframe, setAlarmTimeframe] = useState<'24H' | '7D'>('24H');
+  const historicalAlarms = [
+    { id: 'h-1', tf: '24H', sev: 'CRITICAL', res: 'LOCKOUT', ts: 'Today 07:42', reason: 'ID-4402-MY · EC 1.48 < 1.6 mS', dur: '14m' },
+    { id: 'h-2', tf: '24H', sev: 'WARNING', res: 'AUTO-CLEARED', ts: 'Today 05:18', reason: 'AG-8841-NZ · pH 6.45 > 6.4', dur: '8m' },
+    { id: 'h-3', tf: '7D', sev: 'CRITICAL', res: 'LOCKOUT', ts: '3d ago 14:11', reason: 'AG-8840-NZ · pH 7.00 > 6.4', dur: '35m' },
+  ];
 
   // Yield Calculator & Harvest Batches CRUD
   const [yieldBatches, setYieldBatches] = useState([
@@ -588,80 +603,77 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             goBack();
           }
         }}
-        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', paddingBottom: isDeepScreen && ['facilities', 'controllers'].includes(activeScreen) ? '132px' : (isDeepScreen || ['farms', 'device', 'yield'].includes(activeScreen)) ? '78px' : '12px' }}
+        style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#F9FAFB', overflowY: 'auto', paddingBottom: isDeepScreen && ['facilities', 'controllers'].includes(activeScreen) ? '132px' : (isDeepScreen || ['farms', 'yield'].includes(activeScreen)) ? '78px' : '12px' }}
       >
 
-        {/* ================= TAB 1: DEVICE (GATEWAYS CRUD) ================= */}
-        {activeScreen === 'device' && (
+        {/* ================= TAB 1: TRENDS (EC / PH / VPD + INTELLILINK SCHEMATIC) ================= */}
+        {activeScreen === 'trends' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>IntelliLink Gateways</h3>
-                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Raspberry Pi Bridges & USB/Inline Site Controllers</div>
+                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Trends & Link Health</h3>
+                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Core Stability (EC · pH · VPD) & IntelliLink Schematic</div>
               </div>
               <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '999px' }}>
-                {gateways.length} GATEWAYS
+                {trendsTimeframe} VIEW
               </span>
             </div>
 
-            {showAddGw && (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <input type="text" placeholder="Gateway ID (e.g. IL-PI-04)" value={newGwId} onChange={(e) => setNewGwId(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                <input type="text" placeholder="Display Name" value={newGwName} onChange={(e) => setNewGwName(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+            <div style={{ display: 'flex', gap: '6px' }}>
+              {(['24H', '7D'] as const).map((tf) => (
                 <button
-                  onClick={() => {
-                    if (!newGwId.trim() || !newGwName.trim()) return;
-                    setGateways((prev) => [...prev, { id: newGwId.trim().toUpperCase(), name: newGwName.trim(), farmId: selectedFarm.id, ip: '192.168.50.2' }]);
-                    setNewGwId('');
-                    setNewGwName('');
-                    setShowAddGw(false);
-                  }}
-                  style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                  key={tf}
+                  onClick={() => setTrendsTimeframe(tf)}
+                  style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${trendsTimeframe === tf ? '#15803D' : '#CBD5E1'}`, backgroundColor: trendsTimeframe === tf ? '#F0FDF4' : '#FFFFFF', color: trendsTimeframe === tf ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
                 >
-                  Save Gateway
+                  {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
                 </button>
-              </div>
-            )}
+              ))}
+            </div>
 
-            {gateways.map((gw, gIdx) => {
-              const farmObj = farms.find((f) => f.id === gw.farmId) || farms[gIdx % farms.length];
-              return (
-                <div key={gw.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{gw.name} ({gw.id})</span>
-                    {gateways.length > 1 && (
-                      <button
-                        onClick={() => setGateways((prev) => prev.filter((item) => item.id !== gw.id))}
-                        style={{ background: 'none', border: 'none', color: '#DC2626', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Site: {farmObj?.name} · {gw.ip}</div>
-                  {farmObj?.structures.slice(0, 2).map((st) =>
-                    ensureControllers(st).map((c, cIdx) => (
-                      <div
-                        key={c.id || c.serial}
-                        onClick={() => {
-                          setSelectedFarmId(farmObj.id);
-                          setSelectedFacilityId(st.id);
-                          setSelectedControllerKey(c.id || c.serial);
-                          navigateTo('controller_detail');
-                        }}
-                        style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #E5E7EB', backgroundColor: '#F9FAFB', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>USB-{cIdx + 1} · {c.model} ({c.serial})</div>
-                          <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{st.name}</div>
-                        </div>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>Open ›</span>
-                      </div>
-                    ))
-                  )}
+            {[
+              { title: 'EC Conductivity', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Target: 1.4 – 2.6 mS', color: '#15803D', pts: trendsTimeframe === '24H' ? '0,30 45,26 90,22 135,16 180,19 225,24 270,18' : '0,34 45,28 90,18 135,14 180,22 225,19 270,16' },
+              { title: 'pH Acidity Drift', val: `${livePH} pH`, band: 'Safe Band: 5.5 – 6.2 pH', color: '#0284C7', pts: trendsTimeframe === '24H' ? '0,24 45,21 90,18 135,15 180,19 225,22 270,20' : '0,28 45,24 90,14 135,18 180,24 225,19 270,20' },
+              { title: 'Vapor Pressure Deficit (VPD)', val: `${liveVPD} kPa`, band: 'Optimal: 0.8 – 1.2 kPa', color: '#D97706', pts: trendsTimeframe === '24H' ? '0,28 45,22 90,14 135,12 180,18 225,22 270,19' : '0,25 45,19 90,13 135,21 180,16 225,18 270,17' },
+            ].map((ch) => (
+              <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{ch.title}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
                 </div>
-              );
-            })}
+                <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '4px' }}>{ch.band}</div>
+                <svg viewBox="0 0 270 42" style={{ width: '100%', height: '42px' }}>
+                  <rect x="0" y="10" width="270" height="20" rx="4" fill={ch.color} opacity="0.12" />
+                  <polyline fill="none" stroke={ch.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" points={ch.pts} />
+                </svg>
+              </div>
+            ))}
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Activity size={14} color="#15803D" /> IntelliLink Connection Schematic
+              </div>
+              {gateways.map((gw) => {
+                const farmObj = farms.find((f) => f.id === gw.farmId);
+                return (
+                  <div key={gw.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', fontSize: '11px' }}>
+                    <div style={{ fontWeight: 800, color: '#111827' }}>Cloud ──TLS──▶ {gw.id} ({farmObj?.name.split(' ')[0]})</div>
+                    <div
+                      onClick={() => {
+                        if (farmObj?.structures[0]) {
+                          setSelectedFarmId(farmObj.id);
+                          setSelectedFacilityId(farmObj.structures[0].id);
+                          navigateTo('controllers');
+                        }
+                      }}
+                      style={{ color: '#15803D', fontWeight: 700, marginTop: '3px', paddingLeft: '8px', borderLeft: '2px solid #15803D', cursor: 'pointer' }}
+                    >
+                      └─ USB-1/2 ──▶ Controllers Active · Inspect ›
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -719,6 +731,30 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 <div style={{ fontSize: '12px', color: '#4B5563' }}>{item.totalKg} kg ({item.areaSqM} m²) · {item.yieldDensity} kg/m² · <strong style={{ color: '#15803D' }}>{item.gradeAPercent}% Grade A</strong></div>
               </div>
             ))}
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Sparkles size={14} color="#15803D" /> AI Crop Feeding Recipes
+              </div>
+              {appliedRecipeMsg && <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{appliedRecipeMsg}</div>}
+              {[
+                { crop: 'Vine Tomatoes · Bloom', ec: 2.4, ph: 5.8, vpd: 1.15 },
+                { crop: 'Albion Strawberries · Peak', ec: 1.8, ph: 5.7, vpd: 1.05 },
+              ].map((rec) => (
+                <div key={rec.crop} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{rec.crop}</div>
+                    <div style={{ fontSize: '10.5px', color: '#475569' }}>EC {rec.ec} · pH {rec.ph} · VPD {rec.vpd}</div>
+                  </div>
+                  <button
+                    onClick={() => { setTargetEC(rec.ec); setAppliedRecipeMsg(`Applied ${rec.crop} (EC ${rec.ec})`); }}
+                    style={{ padding: '4px 8px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Apply
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -973,6 +1009,37 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 </div>
               );
             })}
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>IntelliLink · IL-PI-01 Log</span>
+                <button
+                  onClick={() => setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: 'Manual USB bus re-scan · probes nominal' }, ...prev])}
+                  style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '3px 7px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
+                >
+                  <RefreshCw size={10} /> Re-scan Pi
+                </button>
+              </div>
+              {gatewayLogs.slice(0, 3).map((l) => (
+                <div key={l.id} style={{ fontSize: '10.5px', paddingLeft: '7px', borderLeft: `2px solid ${l.level === 'WARN' ? '#D97706' : '#15803D'}`, color: '#334155' }}>
+                  <strong>{l.ts} · {l.level}</strong> — {l.msg}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>Facility Tasks & Calibrations</div>
+              {siteTasks.map((t) => (
+                <div
+                  key={t.id}
+                  onClick={() => setSiteTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
+                  style={{ fontSize: '11.5px', color: t.done ? '#9CA3AF' : '#111827', textDecoration: t.done ? 'line-through' : 'none', cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
+                >
+                  <span>{t.done ? '☑' : '☐'} {t.title}</span>
+                  <span style={{ fontSize: '10px', color: '#6B7280' }}>{t.due}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -1230,64 +1297,115 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= TAB 4: ALARMS & THRESHOLD SETUP ================= */}
-        {activeScreen === 'alarms' && (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Alarms & Limit Setup</h3>
-                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Threshold Monitoring & Auto Dosing Lockouts</div>
+        {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & 24H/7D FILTER) ================= */}
+        {activeScreen === 'alarms' && (() => {
+          const filteredHist = historicalAlarms.filter((h) => (alarmTimeframe === '24H' ? h.tf === '24H' : true));
+          const lockCount = filteredHist.filter((h) => h.sev === 'CRITICAL').length;
+          const resCount = filteredHist.filter((h) => h.res !== 'LOCKOUT').length;
+          return (
+            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Alarms & Limit Setup</h3>
+                  <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Threshold Monitoring & Auto Dosing Lockouts</div>
+                </div>
+                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: active_alarms.length > 0 ? '#FEE2E2' : '#DCFCE7', color: active_alarms.length > 0 ? '#DC2626' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
+                  {active_alarms.length > 0 ? `${active_alarms.length} ACTIVE` : 'ALL CLEAR'}
+                </span>
               </div>
-              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: active_alarms.length > 0 ? '#FEE2E2' : '#DCFCE7', color: active_alarms.length > 0 ? '#DC2626' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                {active_alarms.length > 0 ? `${active_alarms.length} ACTIVE` : 'ALL CLEAR'}
-              </span>
-            </div>
 
-            {active_alarms.length === 0 ? (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '20px 16px', textAlign: 'center' }}>
-                <CheckCircle size={32} color="#15803D" style={{ margin: '0 auto 6px auto' }} />
-                <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#111827' }}>No Active Edge Alarms</div>
-              </div>
-            ) : (
-              active_alarms.map((alarm) => (
-                <div key={alarm.alarm_id} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #FCA5A5', padding: '12px' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#DC2626' }}>{alarm.severity}</div>
-                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', margin: '4px 0' }}>{alarm.code}</div>
-                  <div style={{ fontSize: '11.5px', color: '#4B5563', marginBottom: '8px' }}>{alarm.message}</div>
-                  <button onClick={() => onAcknowledgeAlarm(alarm.alarm_id)} style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
-                    Acknowledge Alarm
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {(['24H', '7D'] as const).map((tf) => (
+                  <button key={tf} onClick={() => setAlarmTimeframe(tf)} style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${alarmTimeframe === tf ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmTimeframe === tf ? '#F0FDF4' : '#FFFFFF', color: alarmTimeframe === tf ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                    {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
                   </button>
-                </div>
-              ))
-            )}
+                ))}
+              </div>
 
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827' }}>Configure Alarm Thresholds</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-                <span>EC High Limit (mS)</span>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number((l.ecHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>-</button>
-                  <strong>{alarmLimits.ecHigh.toFixed(1)}</strong>
-                  <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number((l.ecHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>+</button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                  <div style={{ fontSize: '10px', color: '#6B7280' }}>{alarmTimeframe} Events</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800 }}>{filteredHist.length + active_alarms.length}</div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                  <div style={{ fontSize: '10px', color: '#DC2626' }}>Lockouts</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#DC2626' }}>{lockCount}</div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                  <div style={{ fontSize: '10px', color: '#15803D' }}>Resolved</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#15803D' }}>{resCount}</div>
                 </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-                <span>pH High Limit</span>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <button onClick={() => setAlarmLimits((l) => ({ ...l, phHigh: Number((l.phHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>-</button>
-                  <strong>{alarmLimits.phHigh.toFixed(1)}</strong>
-                  <button onClick={() => setAlarmLimits((l) => ({ ...l, phHigh: Number((l.phHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>+</button>
-                </div>
+
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button onClick={() => setAlarmSubTab('active')} style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${alarmSubTab === 'active' ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmSubTab === 'active' ? '#F0FDF4' : '#FFFFFF', color: alarmSubTab === 'active' ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                  Active & Limits ({active_alarms.length})
+                </button>
+                <button onClick={() => setAlarmSubTab('history')} style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${alarmSubTab === 'history' ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmSubTab === 'history' ? '#F0FDF4' : '#FFFFFF', color: alarmSubTab === 'history' ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                  Historical Record ({filteredHist.length})
+                </button>
               </div>
-              <button
-                onClick={() => setAlarmLimits((l) => ({ ...l, autoLockout: !l.autoLockout }))}
-                style={{ padding: '8px', borderRadius: '8px', border: '1px solid #15803D', backgroundColor: alarmLimits.autoLockout ? '#F0FDF4' : '#FFFFFF', color: '#15803D', fontWeight: 700, fontSize: '11.5px', cursor: 'pointer' }}
-              >
-                Auto-Pause Dosing on Alarm Breach: {alarmLimits.autoLockout ? 'ON' : 'OFF'}
-              </button>
+
+              {alarmSubTab === 'history' ? (
+                filteredHist.map((h) => (
+                  <div key={h.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #E5E7EB', padding: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px' }}>
+                      <strong style={{ color: h.res === 'LOCKOUT' ? '#DC2626' : '#15803D' }}>{h.res}</strong>
+                      <span style={{ color: '#6B7280' }}>{h.ts} · {h.dur}</span>
+                    </div>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827', marginTop: '3px' }}>{h.reason}</div>
+                  </div>
+                ))
+              ) : (
+                <>
+                  {active_alarms.length === 0 ? (
+                    <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '20px 16px', textAlign: 'center' }}>
+                      <CheckCircle size={32} color="#15803D" style={{ margin: '0 auto 6px auto' }} />
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#111827' }}>No Active Edge Alarms</div>
+                    </div>
+                  ) : (
+                    active_alarms.map((alarm) => (
+                      <div key={alarm.alarm_id} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #FCA5A5', padding: '12px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 800, color: '#DC2626' }}>{alarm.severity}</div>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', margin: '4px 0' }}>{alarm.code}</div>
+                        <div style={{ fontSize: '11.5px', color: '#4B5563', marginBottom: '8px' }}>{alarm.message}</div>
+                        <button onClick={() => onAcknowledgeAlarm(alarm.alarm_id)} style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                          Acknowledge Alarm
+                        </button>
+                      </div>
+                    ))
+                  )}
+
+                  <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827' }}>Configure Alarm Thresholds</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                      <span>EC High Limit (mS)</span>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number((l.ecHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>-</button>
+                        <strong>{alarmLimits.ecHigh.toFixed(1)}</strong>
+                        <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number((l.ecHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>+</button>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                      <span>pH High Limit</span>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <button onClick={() => setAlarmLimits((l) => ({ ...l, phHigh: Number((l.phHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>-</button>
+                        <strong>{alarmLimits.phHigh.toFixed(1)}</strong>
+                        <button onClick={() => setAlarmLimits((l) => ({ ...l, phHigh: Number((l.phHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>+</button>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setAlarmLimits((l) => ({ ...l, autoLockout: !l.autoLockout }))}
+                      style={{ padding: '8px', borderRadius: '8px', border: '1px solid #15803D', backgroundColor: alarmLimits.autoLockout ? '#F0FDF4' : '#FFFFFF', color: '#15803D', fontWeight: 700, fontSize: '11.5px', cursor: 'pointer' }}
+                    >
+                      Auto-Pause Dosing on Alarm Breach: {alarmLimits.autoLockout ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ================= TAB 5: REAL USER PROFILE ================= */}
         {activeScreen === 'profile' && (
@@ -1349,7 +1467,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       </div>
 
       {/* Bottom-Right Authenticator-Style Dual Floating Cluster (Back when deep + Add when page supports adding) */}
-      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'device', 'yield'].includes(activeScreen)) && (
+      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'yield'].includes(activeScreen)) && (
         <div
           style={{
             position: 'absolute',
@@ -1384,10 +1502,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <ArrowLeft size={20} color="#34D399" />
             </button>
           )}
-          {['farms', 'facilities', 'controllers', 'device', 'yield'].includes(activeScreen) && (() => {
+          {['farms', 'facilities', 'controllers', 'yield'].includes(activeScreen) && (() => {
             const isOpen =
               (activeScreen === 'facilities' && showAddFacForm) ||
-              (activeScreen === 'device' && showAddGw) ||
               (activeScreen === 'yield' && showYieldCalc);
             const label =
               activeScreen === 'farms'
@@ -1398,13 +1515,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     : 'Add Facility'
                   : activeScreen === 'controllers'
                     ? 'Scan QR / Link Controller'
-                    : activeScreen === 'device'
-                      ? isOpen
-                        ? 'Close Add Gateway Form'
-                        : 'Add IntelliLink Gateway'
-                      : isOpen
-                        ? 'Close Harvest Calculator'
-                        : 'Record Harvest Batch';
+                    : isOpen
+                      ? 'Close Harvest Calculator'
+                      : 'Record Harvest Batch';
             const handleAddClick = () => {
               if (activeScreen === 'farms') {
                 navigateTo('add_farm');
@@ -1416,12 +1529,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 });
               } else if (activeScreen === 'controllers') {
                 navigateTo('link_controller');
-              } else if (activeScreen === 'device') {
-                setShowAddGw((v) => {
-                  const next = !v;
-                  if (next) bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                  return next;
-                });
               } else if (activeScreen === 'yield') {
                 setShowYieldCalc((v) => {
                   const next = !v;
@@ -1469,7 +1576,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         color: '#6B7280',
       }}>
         {[
-          { id: 'device', label: 'Device', icon: <Cpu size={17} />, match: ['device'] },
+          { id: 'trends', label: 'Trends', icon: <Activity size={17} />, match: ['trends'] },
           { id: 'yield', label: 'Yield', icon: <TrendingUp size={17} />, match: ['yield'] },
           {
             id: 'farms',
