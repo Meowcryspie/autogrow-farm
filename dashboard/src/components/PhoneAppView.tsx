@@ -219,6 +219,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     farms.map((f, i) => ({ id: `IL-PI-0${i + 1}`, name: `IntelliLink Gateway #0${i + 1}`, farmId: f.id, ip: `192.168.${10 + i * 10}.2` }))
   );
   const [trendsTimeframe, setTrendsTimeframe] = useState<'24H' | '7D'>('24H');
+  const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(null);
+  const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
+  const [yieldPeriod, setYieldPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+  const [showRecipeManual, setShowRecipeManual] = useState(false);
   const [gatewayLogs, setGatewayLogs] = useState([
     { id: 'gl-1', pi: 'IL-PI-01', ts: '08:42', level: 'OK', msg: 'TLS heartbeat OK · polling serial channels' },
     { id: 'gl-2', pi: 'IL-PI-01', ts: '08:39', level: 'WARN', msg: 'Inline-1 threshold lockout triggered' },
@@ -609,27 +613,37 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= TAB 1: TRENDS (EC / PH / VPD + INTELLILINK SCHEMATIC) ================= */}
         {activeScreen === 'trends' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
               <div>
                 <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Trends & Link Health</h3>
-                <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Core Stability (EC · pH · VPD) & IntelliLink Schematic</div>
+                <div style={{ fontSize: '11px', color: '#6B7280' }}>Farm-Specific EC · pH · VPD</div>
               </div>
-              <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '999px' }}>
-                {trendsTimeframe} VIEW
-              </span>
+              <div style={{ display: 'flex', backgroundColor: '#E5E7EB', borderRadius: '999px', padding: '3px' }}>
+                {(['24H', '7D'] as const).map((tf) => (
+                  <button
+                    key={tf}
+                    onClick={() => setTrendsTimeframe(tf)}
+                    style={{ padding: '4px 10px', borderRadius: '999px', border: 'none', backgroundColor: trendsTimeframe === tf ? '#0F172A' : 'transparent', color: trendsTimeframe === tf ? '#FFFFFF' : '#4B5563', fontSize: '10.5px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '6px' }}>
-              {(['24H', '7D'] as const).map((tf) => (
-                <button
-                  key={tf}
-                  onClick={() => setTrendsTimeframe(tf)}
-                  style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${trendsTimeframe === tf ? '#15803D' : '#CBD5E1'}`, backgroundColor: trendsTimeframe === tf ? '#F0FDF4' : '#FFFFFF', color: trendsTimeframe === tf ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
-                </button>
+            <select
+              value={selectedFarm.id}
+              onChange={(e) => {
+                const idx = farms.findIndex((f) => f.id === e.target.value);
+                setSelectedFarmId(e.target.value);
+                if (idx >= 0) onActiveFarmIndexChange?.(idx);
+              }}
+              style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '12px', fontWeight: 700, color: '#111827' }}
+            >
+              {farms.map((f) => (
+                <option key={f.id} value={f.id}>{f.name}</option>
               ))}
-            </div>
+            </select>
 
             {[
               { title: 'EC Conductivity', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Target: 1.4 – 2.6 mS', color: '#15803D', pts: trendsTimeframe === '24H' ? '0,30 45,26 90,22 135,16 180,19 225,24 270,18' : '0,34 45,28 90,18 135,14 180,22 225,19 270,16' },
@@ -681,6 +695,34 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {activeScreen === 'yield' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Farm Yield & Calculator</h3>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                <select value={selectedFarm.id} onChange={(e) => { setSelectedFarmId(e.target.value); setYieldCropFilter('ALL'); }} style={{ padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700 }}>
+                  {farms.map((f) => <option key={f.id} value={f.id}>{f.name.split(' ')[0]}</option>)}
+                </select>
+                <select value={yieldCropFilter} onChange={(e) => setYieldCropFilter(e.target.value)} style={{ padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700 }}>
+                  <option value="ALL">All Crops</option>
+                  {Array.from(new Set(selectedFarm.structures.map((s) => s.crop))).map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                {(['Month', 'Quarter', 'Year'] as const).map((p) => (
+                  <button key={p} onClick={() => setYieldPeriod(p)} style={{ flex: 1, padding: '5px', borderRadius: '7px', border: `1px solid ${yieldPeriod === p ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldPeriod === p ? '#F0FDF4' : '#FFFFFF', color: yieldPeriod === p ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>{p}</button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 800 }}>
+                <span>Yield Output Trend ({yieldPeriod})</span>
+                <span style={{ color: '#15803D' }}>51.6 kg/m²</span>
+              </div>
+              <svg viewBox="0 0 270 38" style={{ width: '100%', height: '38px', marginTop: '4px' }}>
+                <rect x="0" y="8" width="270" height="20" rx="4" fill="#15803D" opacity="0.12" />
+                <polyline fill="none" stroke="#15803D" strokeWidth="2.2" points={yieldPeriod === 'Month' ? '0,28 65,24 135,19 205,15 270,12' : yieldPeriod === 'Quarter' ? '0,30 90,22 180,16 270,12' : '0,32 135,20 270,12'} />
+              </svg>
+            </div>
 
             {showYieldCalc && (
               <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -894,8 +936,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     style={{ cursor: 'pointer' }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{struct.name}</span>
-                      <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
+                      <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827', flex: 1 }}>{struct.name}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        {isAttn && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>ALERT</span>}
+                        <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
+                      </div>
                     </div>
                     <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>{getStructureTypeLabel(struct.type)} · {struct.crop}</div>
                   </div>
@@ -988,58 +1033,81 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               const key = ctrl.id || ctrl.serial;
               const isAttn = ctrl.status === 'ATTENTION';
               const sCount = ctrl.sensors?.length || 0;
+              const isExp = expandedCtrlId === key;
               return (
                 <div
                   key={key}
-                  onClick={() => {
-                    setSelectedControllerKey(key);
-                    navigateTo('controller_detail');
-                  }}
-                  style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', cursor: 'pointer' }}
+                  style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px' }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>{ctrl.model}</span>
-                    <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{ctrl.status}</span>
+                  <div
+                    onClick={() => setExpandedCtrlId(isExp ? null : key)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                      <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>{ctrl.model}</span>
+                      <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{ctrl.status}</span>
+                    </div>
+                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px' }}>Serial: {ctrl.serial} · IntelliLink Bridged</div>
                   </div>
-                  <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px' }}>Serial: {ctrl.serial} · IntelliLink Bridged</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
                     <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>{ctrl.ipAddress} · {ctrl.rssi} dBm</span>
-                    <span style={{ backgroundColor: '#0F172A', color: '#34D399', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px' }}>Controls & {sCount} Probes ›</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedControllerKey(key);
+                        navigateTo('controller_detail');
+                      }}
+                      style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '3px 8px', borderRadius: '5px', cursor: 'pointer' }}
+                    >
+                      Controls & {sCount} Probes ›
+                    </button>
                   </div>
+
+                  {isExp && (
+                    <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ backgroundColor: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#111827' }}>IntelliLink · IL-PI-01</span>
+                          <div style={{ display: 'flex', gap: '4px' }}>
+                            <button
+                              onClick={() => setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: `Re-scanned ${ctrl.serial} · probes nominal` }, ...prev])}
+                              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '2px 6px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
+                            >
+                              <RefreshCw size={10} /> Re-scan Pi
+                            </button>
+                            <button
+                              onClick={() => navigateTo('link_controller')}
+                              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '2px 6px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#111827', cursor: 'pointer' }}
+                            >
+                              <QrCode size={10} /> Scan
+                            </button>
+                          </div>
+                        </div>
+                        {gatewayLogs.slice(0, 2).map((l) => (
+                          <div key={l.id} style={{ fontSize: '10px', paddingLeft: '6px', borderLeft: `2px solid ${l.level === 'WARN' ? '#D97706' : '#15803D'}`, color: '#334155' }}>
+                            <strong>{l.ts}</strong> — {l.msg}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#111827' }}>Tasks for {ctrl.serial}</div>
+                        {siteTasks.map((t) => (
+                          <div
+                            key={t.id}
+                            onClick={() => setSiteTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
+                            style={{ fontSize: '11px', color: t.done ? '#9CA3AF' : '#111827', textDecoration: t.done ? 'line-through' : 'none', cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
+                          >
+                            <span>{t.done ? '☑' : '☐'} {t.title}</span>
+                            <span style={{ fontSize: '9.5px', color: '#6B7280' }}>{t.due}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
-
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>IntelliLink · IL-PI-01 Log</span>
-                <button
-                  onClick={() => setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: 'Manual USB bus re-scan · probes nominal' }, ...prev])}
-                  style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '3px 7px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
-                >
-                  <RefreshCw size={10} /> Re-scan Pi
-                </button>
-              </div>
-              {gatewayLogs.slice(0, 3).map((l) => (
-                <div key={l.id} style={{ fontSize: '10.5px', paddingLeft: '7px', borderLeft: `2px solid ${l.level === 'WARN' ? '#D97706' : '#15803D'}`, color: '#334155' }}>
-                  <strong>{l.ts} · {l.level}</strong> — {l.msg}
-                </div>
-              ))}
-            </div>
-
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>Facility Tasks & Calibrations</div>
-              {siteTasks.map((t) => (
-                <div
-                  key={t.id}
-                  onClick={() => setSiteTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
-                  style={{ fontSize: '11.5px', color: t.done ? '#9CA3AF' : '#111827', textDecoration: t.done ? 'line-through' : 'none', cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
-                >
-                  <span>{t.done ? '☑' : '☐'} {t.title}</span>
-                  <span style={{ fontSize: '10px', color: '#6B7280' }}>{t.due}</span>
-                </div>
-              ))}
-            </div>
           </div>
         )}
 
@@ -1432,6 +1500,21 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowRecipeManual((v) => !v)}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#15803D' }}>Recipe Manual (All Crop Libraries)</span>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showRecipeManual ? 'Hide' : 'Open'}</span>
+              </div>
+              {showRecipeManual && (
+                <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div>• Tomatoes (Bloom): EC 2.4 · pH 5.8 · VPD 1.15</div>
+                  <div>• Peppers & Cucumbers: EC 2.3 · pH 5.8 · VPD 1.10</div>
+                  <div>• Strawberries (Peak): EC 1.8 · pH 5.7 · VPD 1.05</div>
+                  <div>• Butter Lettuce (Veg): EC 1.5 · pH 5.8 · VPD 0.85</div>
+                </div>
+              )}
+            </div>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowTechLink((v) => !v)}>
                 <span style={{ fontSize: '12px', fontWeight: 700, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <ShieldCheck size={14} /> Advanced · Site Technician Server Link
@@ -1556,7 +1639,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   cursor: 'pointer',
                 }}
               >
-                {isOpen ? <X size={19} color="#FFFFFF" /> : <Plus size={20} color="#FFFFFF" />}
+                {isOpen ? <X size={19} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={19} color="#FFFFFF" /> : <Plus size={20} color="#FFFFFF" />}
               </button>
             );
           })()}
