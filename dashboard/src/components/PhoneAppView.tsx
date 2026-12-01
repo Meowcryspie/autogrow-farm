@@ -251,10 +251,32 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [yArea, setYArea] = useState('40');
   const [yGradeAKg, setYGradeAKg] = useState('1140');
 
-  // Alarm Limits (per-controller cutoff state)
+  // Alarm Limits & Hardware Schedules (per-controller cutoff state)
   const [alarmLimits, setAlarmLimits] = useState({ ecLow: 1.0, ecHigh: 3.2, phLow: 5.2, phHigh: 6.4, autoLockout: true });
   const [showConfigWiring, setShowConfigWiring] = useState(false);
   const [dosingPattern, setDosingPattern] = useState<'Sequential' | 'Proportional'>('Sequential');
+  const [doseIntervalSec, setDoseIntervalSec] = useState(180);
+  const [dayNightCfg, setDayNightCfg] = useState({
+    dayStart: '06:00',
+    dayStop: '20:00',
+    nightEcTarget: 1.6,
+    freshWaterDilution: false,
+  });
+  const [irrigationCfg, setIrrigationCfg] = useState<{
+    mode: 'Single' | 'Sequential' | 'Independent';
+    stations: number;
+    durationSec: number;
+    daytimeOnly: boolean;
+  }>({
+    mode: 'Sequential',
+    stations: 2,
+    durationSec: 90,
+    daytimeOnly: true,
+  });
+  const [buzzerMuted, setBuzzerMuted] = useState(false);
+  const [calibFeedback, setCalibFeedback] = useState<string | null>(null);
+  const [showFarmsGuide, setShowFarmsGuide] = useState(false);
+  const [showWalkthrough, setShowWalkthrough] = useState(false);
 
   // User Profile & Collapsed Technician drawer
   const [profileName, setProfileName] = useState('Agronomy Operator');
@@ -646,9 +668,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </select>
 
             {[
-              { title: 'EC Conductivity', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Target: 1.4 – 2.6 mS', color: '#15803D', pts: trendsTimeframe === '24H' ? '0,30 45,26 90,22 135,16 180,19 225,24 270,18' : '0,34 45,28 90,18 135,14 180,22 225,19 270,16' },
-              { title: 'pH Acidity Drift', val: `${livePH} pH`, band: 'Safe Band: 5.5 – 6.2 pH', color: '#0284C7', pts: trendsTimeframe === '24H' ? '0,24 45,21 90,18 135,15 180,19 225,22 270,20' : '0,28 45,24 90,14 135,18 180,24 225,19 270,20' },
-              { title: 'Vapor Pressure Deficit (VPD)', val: `${liveVPD} kPa`, band: 'Optimal: 0.8 – 1.2 kPa', color: '#D97706', pts: trendsTimeframe === '24H' ? '0,28 45,22 90,14 135,12 180,18 225,22 270,19' : '0,25 45,19 90,13 135,21 180,16 225,18 270,17' },
+              { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', pts: trendsTimeframe === '24H' ? '0,30 45,26 90,22 135,16 180,19 225,24 270,18' : '0,34 45,28 90,18 135,14 180,22 225,19 270,16' },
+              { title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', pts: trendsTimeframe === '24H' ? '0,24 45,21 90,18 135,15 180,19 225,22 270,20' : '0,28 45,24 90,14 135,18 180,24 225,19 270,20' },
+              { title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', pts: trendsTimeframe === '24H' ? '0,28 45,22 90,14 135,12 180,18 225,22 270,19' : '0,25 45,19 90,13 135,21 180,16 225,18 270,17' },
             ].map((ch) => (
               <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -813,10 +835,48 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   IntelliLink Telemetry Active
                 </div>
               </div>
-              <div style={{ backgroundColor: '#DCFCE7', color: '#15803D', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px' }}>
-                {connectionStatus === 'CONNECTED' ? 'LIVE EDGE' : 'SAFE DEMO'}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowFarmsGuide((v) => !v)}
+                  style={{
+                    backgroundColor: showFarmsGuide ? '#0F172A' : '#FFFFFF',
+                    color: showFarmsGuide ? '#FFFFFF' : '#334155',
+                    border: '1px solid #CBD5E1',
+                    fontSize: '10.5px',
+                    fontWeight: 700,
+                    padding: '4px 8px',
+                    borderRadius: '999px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {showFarmsGuide ? 'Close Guide' : '? Guide'}
+                </button>
+                <div style={{ backgroundColor: '#DCFCE7', color: '#15803D', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px' }}>
+                  {connectionStatus === 'CONNECTED' ? 'LIVE EDGE' : 'SAFE DEMO'}
+                </div>
               </div>
             </div>
+
+            {showFarmsGuide && (
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F172A' }}>
+                  On-Site Quick Guide (Zero Farming Knowledge Needed)
+                </div>
+                <div style={{ fontSize: '11px', color: '#475569', lineHeight: '16px' }}>
+                  1. Plug the grey controller box into the Raspberry Pi (IntelliLink) by USB, then tap Scan in Controllers.
+                </div>
+                <div style={{ fontSize: '11px', color: '#475569', lineHeight: '16px' }}>
+                  2. Open any controller to see plain-English verdicts: Food Strength (EC), Water Balance (pH), and Root Wetness.
+                </div>
+                <div style={{ fontSize: '11px', color: '#475569', lineHeight: '16px' }}>
+                  3. Leave Mode on Auto so pumps feed small safe bursts automatically — tap Off to pause pumps during maintenance.
+                </div>
+                <div style={{ fontSize: '11px', color: '#475569', lineHeight: '16px' }}>
+                  4. Green readings = healthy plants; Amber/Red = check tank water level or rinse the probe.
+                </div>
+              </div>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
@@ -1184,14 +1244,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#FFFFFF', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
                 >
                   <Sliders size={11} color="#34D399" />
-                  {showConfigWiring ? 'Hide Config' : 'Config & Alarm Limits'}
+                  {showConfigWiring ? 'Hide Config' : 'Config & Schedules'}
                 </button>
               </div>
             </div>
 
             {showConfigWiring && (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', padding: '12px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ fontWeight: 800, color: '#0F172A' }}>Dosing Profile, Alarm Limits & Pinout</div>
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', padding: '12px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                <div style={{ fontWeight: 800, color: '#0F172A' }}>Hardware Settings, Day/Night & Irrigation</div>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   {(['Sequential', 'Proportional'] as const).map((p) => (
                     <button key={p} onClick={() => setDosingPattern(p)} style={{ flex: 1, padding: '5px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: dosingPattern === p ? '#ECFDF5' : '#F8FAFC', color: dosingPattern === p ? '#15803D' : '#475569', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}>
@@ -1206,13 +1266,83 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number(Math.min(5.0, l.ecHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+</button>
                   </div>
                 </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Mix Wait Between Doses: <strong>{doseIntervalSec}s</strong></span>
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    <button onClick={() => setDoseIntervalSec((s) => Math.max(30, s - 30))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>-30s</button>
+                    <button onClick={() => setDoseIntervalSec((s) => Math.min(600, s + 30))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+30s</button>
+                  </div>
+                </div>
+                <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ fontWeight: 800, color: '#0F172A' }}>Day / Night Food & Grow-Light Cycle</div>
+                  <div style={{ fontSize: '10.5px', color: '#475569' }}>
+                    Lights On {dayNightCfg.dayStart} – {dayNightCfg.dayStop} · Night Food Target: <strong>{dayNightCfg.nightEcTarget.toFixed(1)} mS</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <button onClick={() => setDayNightCfg((c) => ({ ...c, nightEcTarget: Number(Math.max(0.6, c.nightEcTarget - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>-Night EC</button>
+                      <button onClick={() => setDayNightCfg((c) => ({ ...c, nightEcTarget: Number(Math.min(3.5, c.nightEcTarget + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+Night EC</button>
+                    </div>
+                    <button
+                      onClick={() => setDayNightCfg((c) => ({ ...c, freshWaterDilution: !c.freshWaterDilution }))}
+                      style={{ padding: '3px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: dayNightCfg.freshWaterDilution ? '#DCFCE7' : '#F8FAFC', color: dayNightCfg.freshWaterDilution ? '#15803D' : '#475569', fontWeight: 700, fontSize: '10px', cursor: 'pointer' }}
+                    >
+                      Fresh Water Valve: {dayNightCfg.freshWaterDilution ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+                <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ fontWeight: 800, color: '#0F172A' }}>Watering Schedule (Irrigation Valves)</div>
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    {(['Single', 'Sequential', 'Independent'] as const).map((m) => (
+                      <button
+                        key={m}
+                        onClick={() => setIrrigationCfg((c) => ({ ...c, mode: m }))}
+                        style={{ flex: 1, padding: '4px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: irrigationCfg.mode === m ? '#EFF6FF' : '#F8FAFC', color: irrigationCfg.mode === m ? '#0284C7' : '#475569', fontWeight: 700, fontSize: '10px', cursor: 'pointer' }}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Zones: <strong>{irrigationCfg.stations}</strong> · Run: <strong>{irrigationCfg.durationSec}s</strong></span>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <button onClick={() => setIrrigationCfg((c) => ({ ...c, stations: (c.stations % 4) + 1 }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>Zone+</button>
+                      <button onClick={() => setIrrigationCfg((c) => ({ ...c, durationSec: c.durationSec >= 180 ? 30 : c.durationSec + 30 }))} style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', cursor: 'pointer' }}>+30s</button>
+                      <button
+                        onClick={() => setIrrigationCfg((c) => ({ ...c, daytimeOnly: !c.daytimeOnly }))}
+                        style={{ padding: '2px 7px', borderRadius: '4px', border: '1px solid #CBD5E1', backgroundColor: irrigationCfg.daytimeOnly ? '#DCFCE7' : '#F8FAFC', color: irrigationCfg.daytimeOnly ? '#15803D' : '#475569', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {irrigationCfg.daytimeOnly ? 'Day Only' : '24h'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    onClick={() => setBuzzerMuted((m) => !m)}
+                    style={{ flex: 1, padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: buzzerMuted ? '#FEF3C7' : '#F8FAFC', color: buzzerMuted ? '#92400E' : '#334155', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}
+                  >
+                    {buzzerMuted ? 'Box Buzzer Muted' : 'Mute Box Buzzer'}
+                  </button>
+                  <button
+                    onClick={() => setCalibFeedback('2-pt pH calibration guide: Rinse probe -> 7.0 buffer -> 4.0 buffer -> EC 2.77 check.')}
+                    style={{ flex: 1, padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', color: '#0F172A', fontWeight: 700, fontSize: '10.5px', cursor: 'pointer' }}
+                  >
+                    Calibrate Probes
+                  </button>
+                </div>
+                {calibFeedback && <div style={{ fontSize: '10px', color: '#0284C7', fontWeight: 700 }}>{calibFeedback}</div>}
                 <div style={{ fontFamily: 'monospace', fontSize: '10px', color: '#475569' }}>
-                  OUT: Nutrient A, Nutrient B, Acid, Valve
+                  OUT: Nutrient A, Nutrient B, Acid, Irrigation Valves (1–4)
                 </div>
               </div>
             )}
 
-            <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>Controller & Dosing Controls</h4>
+            <div>
+              <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>Controller & Dosing Controls</h4>
+              <div style={{ fontSize: '11px', color: '#6B7280' }}>Auto = feeds itself safely · Off = locks all pumps</div>
+            </div>
 
             {isThresholdLocked && (
               <div style={{ backgroundColor: '#FEF3C7', border: '1px solid #F59E0B', borderRadius: '8px', padding: '9px', fontSize: '11px', fontWeight: 700, color: '#92400E' }}>
@@ -1254,7 +1384,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             <div style={{ backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#6B7280' }}>Target EC Setpoint:</span>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#6B7280' }}>Plant Food Target (EC):</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <button onClick={() => setTargetEC((prev) => Math.max(0.6, Number((prev - 0.1).toFixed(1))))} style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 800, cursor: 'pointer' }}>-</button>
                   <strong style={{ color: '#15803D', fontSize: '13px' }}>{targetEC.toFixed(1)} mS</strong>
@@ -1315,18 +1445,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </h4>
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
-              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6B7280', marginBottom: '4px' }}>ELECTRICAL CONDUCTIVITY (EC)</div>
+              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6B7280', marginBottom: '2px' }}>PLANT FOOD STRENGTH (EC)</div>
+              <div style={{ fontSize: '10px', color: '#15803D', fontWeight: 700, marginBottom: '4px' }}>
+                {rawEC < 1.2 ? 'Light Feed · Add nutrients if flowering' : rawEC > 2.6 ? 'Too Strong · Dilute with fresh water' : 'Balanced · Healthy food mix'}
+              </div>
               <EcGauge ec={rawEC} target={targetEC} lowLimit={1.4} highLimit={2.4} statusColor="green" />
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
-                <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Droplet size={12} color="#0284C7" /> pH Level</div>
+                <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Droplet size={12} color="#0284C7" /> Water Balance (pH)</div>
                 <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{livePH}</div>
+                <div style={{ fontSize: '9.5px', color: '#0284C7', fontWeight: 700 }}>
+                  {Number(livePH) < 5.4 ? 'Too Acidic' : Number(livePH) > 6.4 ? 'High · Needs pH Down' : 'Balanced · Roots drinking well'}
+                </div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
                 <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Thermometer size={12} color="#D97706" /> Water Temp</div>
                 <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{liveWaterTemp}°C</div>
+                <div style={{ fontSize: '9.5px', color: '#475569', fontWeight: 600 }}>Keep 18–22°C for oxygen</div>
               </div>
             </div>
 
@@ -1336,7 +1473,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{liveTemp}°C</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>VPD</div>
+                <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>LEAF DRINK (VPD)</div>
                 <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{liveVPD} kPa</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
@@ -1346,9 +1483,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </div>
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
-              <div style={{ fontSize: '10px', color: '#6B7280', fontWeight: 700 }}>VOLUMETRIC WATER CONTENT (VWC)</div>
+              <div style={{ fontSize: '10px', color: '#6B7280', fontWeight: 700 }}>ROOT WETNESS (VWC)</div>
               <div style={{ fontSize: '28px', fontWeight: 900, fontFamily: 'monospace' }}>{liveVWC}%</div>
-              <div style={{ fontSize: '10.5px', color: '#15803D', fontWeight: 600 }}>Pore Water EC: {livePoreEC} mS</div>
+              <div style={{ fontSize: '10.5px', color: '#15803D', fontWeight: 600 }}>
+                {Number(liveVWC) < 35 ? 'Dry Root Zone · Water soon' : 'Ideal Moisture'} · Pore Water EC: {livePoreEC} mS
+              </div>
             </div>
 
             {controllerSensors.map((sensor) => (
@@ -1497,6 +1636,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               >
                 Save Profile & Preferences
               </button>
+            </div>
+
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowWalkthrough((v) => !v)}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>On-Site Walkthrough (New Staff Guide)</span>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showWalkthrough ? 'Hide' : 'Open'}</span>
+              </div>
+              {showWalkthrough && (
+                <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <div>• Tank Check: Ensure Nutrient A, Nutrient B, and pH Down jugs have liquid before switching Mode to Auto.</div>
+                  <div>• Probes: Place black EC + glass pH probes in flowing water (not sitting dry on the floor).</div>
+                  <div>• Daily Walk: Open Farms {'->'} pick Zone {'->'} green verdicts mean balanced feeding; amber alarms pause dosing safely.</div>
+                </div>
+              )}
             </div>
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
