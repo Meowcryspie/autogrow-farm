@@ -25,6 +25,7 @@ import {
   Sparkles,
   X,
   SlidersHorizontal,
+  ChevronDown,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
 import { EcGauge } from './graphics/EcGauge';
@@ -54,6 +55,11 @@ function getTimeFilterLabel(tf: StandardTimeFilter): string {
 
 function getTimeFilterMaxDays(tf: StandardTimeFilter): number {
   return STANDARD_TIME_FILTERS.find((o) => o.id === tf)?.maxDays ?? 35;
+}
+
+function formatCompactK(val: number): string {
+  if (val >= 1000) return `${Number((val / 1000).toFixed(1))}K`;
+  return String(Math.round(val));
 }
 
 const WebTrendChart: React.FC<{
@@ -425,6 +431,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setShowAddFacForm(false);
     setShowYieldCalc(false);
     setShowFilterModal(false);
+    setShowYieldAiRecipes(false);
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
 
@@ -495,7 +502,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     { id: 'b-06', batchCode: '2026-B06-PEP', farmId: 'farm-cameron-01', date: daysAgoIso(14), crop: 'Snack Peppers & Cucumbers', totalKg: 9720, areaSqM: 180, yieldDensity: 54.0, gradeAPercent: 94.6 },
     { id: 'b-04', batchCode: '2026-B04-STR', farmId: 'farm-genting-02', date: daysAgoIso(12), crop: 'Albion Everbearing Strawberries', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
   ]);
-  const [collapsedYieldCrops, setCollapsedYieldCrops] = useState<Record<string, boolean>>({});
+  const [expandedYieldCrops, setExpandedYieldCrops] = useState<Record<string, boolean>>({});
+  const [showYieldAiRecipes, setShowYieldAiRecipes] = useState(false);
   const [unconfiguredSerials, setUnconfiguredSerials] = useState<string[]>(['AG-8842-NZ']);
   const [dockPos, setDockPos] = useState<{ right: number; bottom: number }>({ right: 14, bottom: 68 });
   const dockDragRef = useRef<{ startX: number; startY: number; startRight: number; startBottom: number; moved: boolean } | null>(null);
@@ -912,8 +920,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
               <div style={{ minWidth: 0, flex: '1 1 150px' }}>
-                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Trends & Link Health</h3>
-                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{selectedFarm.name}</div>
+                <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D', letterSpacing: '0.03em' }}>TRENDS & LINK HEALTH</div>
+                <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
               </div>
               <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
                 {getTimeFilterLabel(trendsTimeframe)}
@@ -942,21 +950,32 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Attached devices by USB/Inline port (IP hidden inside Config)</div>
               {gateways.filter((g) => g.farmId === selectedFarm.id || gateways.length <= 1).map((gw) => {
                 const farmObj = farms.find((f) => f.id === gw.farmId) || selectedFarm;
+                const links = farmObj.structures.flatMap((st) =>
+                  ensureControllers(st).map((c, idx) => ({
+                    structId: st.id,
+                    structName: st.name.split('·')[0].trim(),
+                    ctrlKey: c.id || c.serial,
+                    serial: c.serial,
+                    port: idx === 0 ? 'USB-1' : `USB-${idx + 1}`,
+                  }))
+                );
                 return (
-                  <div key={gw.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', fontSize: '11px' }}>
+                  <div key={gw.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <div style={{ fontWeight: 800, color: '#111827' }}>{gw.name} ({gw.id})</div>
-                    <div
-                      onClick={() => {
-                        if (farmObj?.structures[0]) {
+                    {links.map((lk) => (
+                      <div
+                        key={lk.ctrlKey}
+                        onClick={() => {
                           setSelectedFarmId(farmObj.id);
-                          setSelectedFacilityId(farmObj.structures[0].id);
+                          setSelectedFacilityId(lk.structId);
+                          setExpandedCtrlId(lk.ctrlKey);
                           navigateTo('controllers');
-                        }
-                      }}
-                      style={{ color: '#15803D', fontWeight: 700, marginTop: '3px', paddingLeft: '8px', borderLeft: '2px solid #15803D', cursor: 'pointer' }}
-                    >
-                      └─ USB-1/2 ──▶ {farmObj.structures[0]?.controller.serial || 'Active'} ({farmObj.structures[0]?.name.split('·')[0].trim()}) · Inspect ›
-                    </div>
+                        }}
+                        style={{ color: '#15803D', fontWeight: 700, paddingLeft: '8px', borderLeft: '2px solid #15803D', cursor: 'pointer' }}
+                      >
+                        └─ {lk.port} ──▶ {lk.serial} ({lk.structName}) · Inspect ›
+                      </div>
+                    ))}
                   </div>
                 );
               })}
@@ -983,10 +1002,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                 <div style={{ minWidth: 0, flex: '1 1 150px' }}>
-                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Yield & Calculator</h3>
-                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>
-                    {yieldCropFilter === 'ALL' ? selectedFarm.name : `${selectedFarm.name} · ${yieldCropFilter}`}
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D', letterSpacing: '0.03em' }}>
+                    {yieldCropFilter === 'ALL' ? 'YIELD & CALCULATOR' : `YIELD · ${yieldCropFilter.toUpperCase()}`}
                   </div>
+                  <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
                 </div>
                 <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
                   {getTimeFilterLabel(yieldPeriod)}
@@ -998,55 +1017,71 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 const totalKgCrop = items.reduce((s, x) => s + x.totalKg, 0);
                 const meanDens = items.length > 0 ? items.reduce((s, x) => s + x.yieldDensity, 0) / items.length : 38.0;
                 const meanGradeA = items.length > 0 ? (items.reduce((s, x) => s + x.gradeAPercent, 0) / items.length).toFixed(1) : '0.0';
-                const isCollapsed = Boolean(collapsedYieldCrops[cropName]);
+                const isExp = Boolean(expandedYieldCrops[cropName]);
                 const series = items.length >= 2 ? [...items].reverse().map((x) => x.yieldDensity) : [meanDens * 0.86, meanDens * 0.93, meanDens];
                 const cLabels = items.length >= 2 ? [...items].reverse().map((x) => x.date.slice(5)) : ['P1', 'P2', 'Now'];
 
                 return (
-                  <div key={cropName} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                      <div style={{ minWidth: 0, flex: '1 1 130px' }}>
-                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{cropName}</div>
-                        <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{items.length} records</div>
+                  <div
+                    key={cropName}
+                    style={{
+                      backgroundColor: isExp ? '#F0FDF4' : '#FFFFFF',
+                      borderRadius: '12px',
+                      border: isExp ? '2px solid #15803D' : '1px solid #E5E7EB',
+                      padding: '12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      onClick={() => setExpandedYieldCrops((p) => ({ ...p, [cropName]: !p[cropName] }))}
+                      style={{ display: 'flex', flexDirection: 'column', gap: '8px', cursor: 'pointer' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ minWidth: 0, flex: '1 1 130px' }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{cropName}</div>
+                          <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{items.length} records</div>
+                        </div>
+                        <ChevronDown
+                          size={16}
+                          color={isExp ? '#15803D' : '#4B5563'}
+                          style={{ transform: isExp ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }}
+                        />
                       </div>
-                      <button
-                        onClick={() => setCollapsedYieldCrops((p) => ({ ...p, [cropName]: !p[cropName] }))}
-                        style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
-                      >
-                        {isCollapsed ? 'Expand' : 'Collapse'}
-                      </button>
+
+                      {isExp && (
+                        <>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
+                            <div style={{ backgroundColor: '#FFFFFF', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                              <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Harvest (kg)</div>
+                              <div style={{ fontSize: '14px', fontWeight: 800 }}>{formatCompactK(totalKgCrop)}</div>
+                            </div>
+                            <div style={{ backgroundColor: '#FFFFFF', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                              <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density (kg/m²)</div>
+                              <div style={{ fontSize: '14px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
+                            </div>
+                            <div style={{ backgroundColor: '#FFFFFF', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                              <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A (%)</div>
+                              <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}</div>
+                            </div>
+                          </div>
+                          <WebTrendChart
+                            values={series}
+                            safeMin={Number((meanDens * 0.88).toFixed(1))}
+                            safeMax={Number((meanDens * 1.08).toFixed(1))}
+                            color="#15803D"
+                            decimals={1}
+                            unit="kg/m²"
+                            showAllDots
+                            labels={cLabels}
+                          />
+                        </>
+                      )}
                     </div>
 
-                    {!isCollapsed && (
-                      <>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
-                          <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                            <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Harvest</div>
-                            <div style={{ fontSize: '13px', fontWeight: 800 }}>{totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}</div>
-                          </div>
-                          <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                            <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density</div>
-                            <div style={{ fontSize: '13px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
-                          </div>
-                          <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                            <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A</div>
-                            <div style={{ fontSize: '13px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}%</div>
-                          </div>
-                        </div>
-                        <WebTrendChart
-                          values={series}
-                          safeMin={Number((meanDens * 0.88).toFixed(1))}
-                          safeMax={Number((meanDens * 1.08).toFixed(1))}
-                          color="#15803D"
-                          decimals={1}
-                          unit="kg/m²"
-                          showAllDots
-                          labels={cLabels}
-                        />
-                      </>
-                    )}
-
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #F3F4F6', paddingTop: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #E5E7EB', paddingTop: '8px' }}>
                       <button
                         onClick={() => {
                           setActiveYieldCrop(cropName);
@@ -1061,35 +1096,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   </div>
                 );
               })}
-
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Sparkles size={14} color="#15803D" /> AI Crop Feeding Recipes
-                </div>
-                {appliedRecipeMsg && <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{appliedRecipeMsg}</div>}
-                {[
-                  { crop: 'Vine Tomatoes · Bloom', ec: 2.4, ph: 5.8, vpd: 1.15 },
-                  { crop: 'Albion Strawberries · Peak', ec: 1.8, ph: 5.7, vpd: 1.05 },
-                ].map((rec) => (
-                  <div key={rec.crop} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{rec.crop}</div>
-                      <div style={{ fontSize: '10.5px', color: '#475569' }}>EC {rec.ec} · pH {rec.ph} · VPD {rec.vpd}</div>
-                    </div>
-                    <button
-                      onClick={() => { setTargetEC(rec.ec); setAppliedRecipeMsg(`Applied ${rec.crop} (EC ${rec.ec})`); }}
-                      style={{ padding: '4px 8px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Apply
-                    </button>
-                  </div>
-                ))}
-              </div>
             </div>
           );
         })()}
 
-        {/* ================= CROP YIELD DETAIL & RECORD CREATION PAGE ================= */}
+        {/* ================= CROP YIELD DETAIL, AI RECIPES & RECORD CREATION PAGE ================= */}
         {activeScreen === 'yield_crop' && (() => {
           const cropName = activeYieldCrop || 'Vine Tomatoes (Campari F1)';
           const maxDays = getTimeFilterMaxDays(yieldPeriod);
@@ -1104,31 +1115,85 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           const totalKgCrop = cropBatches.reduce((s, x) => s + x.totalKg, 0);
           const meanDens = cropBatches.length > 0 ? cropBatches.reduce((s, x) => s + x.yieldDensity, 0) / cropBatches.length : 35.0;
           const meanGradeA = cropBatches.length > 0 ? (cropBatches.reduce((s, x) => s + x.gradeAPercent, 0) / cropBatches.length).toFixed(1) : '0.0';
+          const recipesAll = [
+            { crop: 'Vine Tomatoes · Bloom', ec: 2.4, ph: 5.8, vpd: 1.15 },
+            { crop: 'Snack Peppers & Cucumbers', ec: 2.3, ph: 5.8, vpd: 1.1 },
+            { crop: 'Albion Strawberries · Peak', ec: 1.8, ph: 5.7, vpd: 1.05 },
+            { crop: 'Crisphead Butter Lettuce', ec: 1.5, ph: 5.8, vpd: 0.85 },
+          ];
+          const firstWord = cropName.toLowerCase().split(' ')[0];
+          const cropRecipes = recipesAll.filter((r) => r.crop.toLowerCase().includes(firstWord));
+          const displayRecipes = cropRecipes.length > 0 ? cropRecipes : recipesAll.slice(0, 1);
 
           return (
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                <div style={{ minWidth: 0, flex: '1 1 150px' }}>
+                <div style={{ minWidth: 0, flex: '1 1 140px' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D' }}>{selectedFarm.name}</div>
                   <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>{cropName}</h3>
-                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{selectedFarm.name} · Records & Calculator</div>
                 </div>
-                <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
-                  {getTimeFilterLabel(yieldPeriod)}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', paddingTop: '2px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowYieldAiRecipes((v) => !v)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      backgroundColor: showYieldAiRecipes ? '#0F172A' : '#FFFFFF',
+                      color: showYieldAiRecipes ? '#34D399' : '#15803D',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '10.5px',
+                      fontWeight: 800,
+                      padding: '3px 8px',
+                      borderRadius: '999px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Sparkles size={11} />
+                    {showYieldAiRecipes ? 'Hide AI' : 'AI'}
+                  </button>
+                  <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#334155', flexShrink: 0 }}>
+                    {getTimeFilterLabel(yieldPeriod)}
+                  </span>
+                </div>
               </div>
+
+              {showYieldAiRecipes && (
+                <div style={{ backgroundColor: '#F0FDF4', borderRadius: '12px', border: '1px solid #BBF7D0', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#14532D', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <Sparkles size={13} color="#15803D" /> AI Crop Feeding Recipes ({cropName})
+                  </div>
+                  {appliedRecipeMsg && <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{appliedRecipeMsg}</div>}
+                  {displayRecipes.map((rec) => (
+                    <div key={rec.crop} style={{ border: '1px solid #BBF7D0', backgroundColor: '#FFFFFF', borderRadius: '8px', padding: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{rec.crop}</div>
+                        <div style={{ fontSize: '10.5px', color: '#475569' }}>EC {rec.ec} · pH {rec.ph} · VPD {rec.vpd}</div>
+                      </div>
+                      <button
+                        onClick={() => { setTargetEC(rec.ec); setAppliedRecipeMsg(`Applied ${rec.crop} (EC ${rec.ec})`); }}
+                        style={{ padding: '4px 8px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Harvest</div>
-                  <div style={{ fontSize: '14px', fontWeight: 800 }}>{totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}</div>
+                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Harvest (kg)</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800 }}>{formatCompactK(totalKgCrop)}</div>
                 </div>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density</div>
+                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density (kg/m²)</div>
                   <div style={{ fontSize: '14px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
                 </div>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A</div>
-                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}%</div>
+                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A (%)</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}</div>
                 </div>
               </div>
 
@@ -1372,6 +1437,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     onClick={() => {
                       setSelectedFacilityId(struct.id);
                       setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
+                      setExpandedCtrlId(null);
                       navigateTo('controllers');
                     }}
                     style={{ cursor: 'pointer' }}
@@ -1399,6 +1465,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       onClick={() => {
                         setSelectedFacilityId(struct.id);
                         setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
+                        setExpandedCtrlId(null);
                         navigateTo('controllers');
                       }}
                       style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px', cursor: 'pointer' }}
@@ -1479,7 +1546,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               return (
                 <div
                   key={key}
-                  style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px' }}
+                  style={{
+                    backgroundColor: isExp ? '#F0FDF4' : '#FFFFFF',
+                    borderRadius: '12px',
+                    border: isExp ? '2px solid #15803D' : '1px solid #E5E7EB',
+                    padding: '12px',
+                  }}
                 >
                   <div
                     onClick={() => setExpandedCtrlId(isExp ? null : key)}
@@ -1926,8 +1998,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '6px' }}>
                 <div style={{ flex: '1 1 150px', minWidth: 0 }}>
-                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Alarms & Alerts</h3>
-                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{alarmFarmObj ? alarmFarmObj.name : 'All Farms'}</div>
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D', letterSpacing: '0.03em' }}>ALARMS & ALERTS</div>
+                  <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>{alarmFarmObj ? alarmFarmObj.name : 'All Farms'}</h3>
                 </div>
                 <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
                   {getTimeFilterLabel(alarmTimeframe)}
@@ -2101,12 +2173,15 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       </div>
 
       {showFilterModal && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
-        <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 55 }}>
-          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #CBD5E1', padding: '14px', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>Filter {SCREEN_LABELS[activeScreen]}</span>
-              <button onClick={() => setShowFilterModal(false)} style={{ padding: '3px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>Close</button>
-            </div>
+        <div
+          onClick={() => setShowFilterModal(false)}
+          style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 55 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #CBD5E1', padding: '14px', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}
+          >
+            <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>Filter {SCREEN_LABELS[activeScreen]}</span>
 
             <div>
               <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151', marginBottom: '4px' }}>Farm</div>
@@ -2199,8 +2274,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               suppressDockClickRef.current = true;
             }
             if (dockDragRef.current.moved) {
-              const maxR = Math.max(12, currentFrame.width - 56);
-              const maxB = Math.max(70, currentFrame.height - 140);
+              const maxR = Math.max(12, currentFrame.width - 74);
+              const maxB = Math.max(70, currentFrame.height - 170);
               setDockPos({
                 right: Math.max(10, Math.min(maxR, dockDragRef.current.startRight - dx)),
                 bottom: Math.max(66, Math.min(maxB, dockDragRef.current.startBottom - dy)),
@@ -2215,7 +2290,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: '8px',
+            gap: '10px',
             backgroundColor: 'transparent',
             touchAction: 'none',
             zIndex: 45,
@@ -2227,20 +2302,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               onClick={() => { if (!suppressDockClickRef.current) goBack(); }}
               aria-label={`Back to ${prevScreenLabel}`}
               style={{
-                width: '42px',
-                height: '42px',
-                borderRadius: '21px',
+                width: '60px',
+                height: '60px',
+                borderRadius: '30px',
                 backgroundColor: '#0F172A',
                 border: '1px solid #334155',
                 color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 4px 10px rgba(15, 23, 42, 0.25)',
+                boxShadow: '0 4px 12px rgba(15, 23, 42, 0.28)',
                 cursor: 'pointer',
               }}
             >
-              <ArrowLeft size={19} color="#34D399" />
+              <ArrowLeft size={26} color="#34D399" />
             </button>
           )}
           {!isDeepScreen && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
@@ -2249,20 +2324,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               onClick={() => { if (!suppressDockClickRef.current) setShowFilterModal((v) => !v); }}
               aria-label="Filter view"
               style={{
-                width: '42px',
-                height: '42px',
-                borderRadius: '21px',
+                width: '60px',
+                height: '60px',
+                borderRadius: '30px',
                 backgroundColor: showFilterModal ? '#065F46' : '#0F172A',
                 border: `1px solid ${showFilterModal ? '#34D399' : '#334155'}`,
                 color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 4px 10px rgba(15, 23, 42, 0.25)',
+                boxShadow: '0 4px 12px rgba(15, 23, 42, 0.28)',
                 cursor: 'pointer',
               }}
             >
-              <SlidersHorizontal size={17} color="#FFFFFF" />
+              <SlidersHorizontal size={24} color="#FFFFFF" />
             </button>
           )}
           {['farms', 'facilities', 'controllers', 'yield_crop'].includes(activeScreen) && (() => {
@@ -2307,20 +2382,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 onClick={handleAddClick}
                 aria-label={label}
                 style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '21px',
+                  width: '60px',
+                  height: '60px',
+                  borderRadius: '30px',
                   backgroundColor: isOpen ? '#475569' : '#15803D',
                   border: `1px solid ${isOpen ? '#64748B' : '#166534'}`,
                   color: '#FFFFFF',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: '0 4px 10px rgba(15, 23, 42, 0.25)',
+                  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.28)',
                   cursor: 'pointer',
                 }}
               >
-                {isOpen ? <X size={18} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={18} color="#FFFFFF" /> : <Plus size={19} color="#FFFFFF" />}
+                {isOpen ? <X size={26} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={25} color="#FFFFFF" /> : <Plus size={27} color="#FFFFFF" />}
               </button>
             );
           })()}
