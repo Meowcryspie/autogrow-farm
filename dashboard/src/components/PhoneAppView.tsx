@@ -25,7 +25,6 @@ import {
   Sparkles,
   X,
   SlidersHorizontal,
-  GripVertical,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
 import { EcGauge } from './graphics/EcGauge';
@@ -38,6 +37,24 @@ import {
   getStructureTypeLabel,
   TileStructure,
 } from './FarmDigitalTwinMap';
+
+type StandardTimeFilter = '24H' | '7D' | '30D' | '90D' | '12M';
+
+const STANDARD_TIME_FILTERS: { id: StandardTimeFilter; label: string; maxDays: number }[] = [
+  { id: '24H', label: 'Last 24 Hours', maxDays: 1 },
+  { id: '7D', label: 'Last 7 Days', maxDays: 7 },
+  { id: '30D', label: 'Last 30 Days', maxDays: 35 },
+  { id: '90D', label: 'Last 90 Days', maxDays: 95 },
+  { id: '12M', label: 'Last 12 Months', maxDays: 370 },
+];
+
+function getTimeFilterLabel(tf: StandardTimeFilter): string {
+  return STANDARD_TIME_FILTERS.find((o) => o.id === tf)?.label || 'Last 24 Hours';
+}
+
+function getTimeFilterMaxDays(tf: StandardTimeFilter): number {
+  return STANDARD_TIME_FILTERS.find((o) => o.id === tf)?.maxDays ?? 35;
+}
 
 const WebTrendChart: React.FC<{
   values: number[];
@@ -109,79 +126,149 @@ const WebTrendChart: React.FC<{
   );
 };
 
-const WebFarmDesignLogo: React.FC<{ structures: TileStructure[]; unconfiguredSerials: Set<string> }> = ({
-  structures,
-  unconfiguredSerials,
-}) => {
-  const w = 320;
-  const h = 126;
+function webIsoToScreen(tx: number, ty: number, z: number, cols: number, rows: number): [number, number] {
+  const originX = 540;
+  const originY = 115 - (cols + rows - 22) * 5;
+  return [
+    Math.round((originX + (tx - ty) * 32) * 10) / 10,
+    Math.round((originY + (tx + ty) * 16 - z) * 10) / 10,
+  ];
+}
+
+const ptStr = (p: [number, number]) => `${p[0]},${p[1]}`;
+
+const WebFarmDesignLogo: React.FC<{
+  structures: TileStructure[];
+  gridCols?: number;
+  gridRows?: number;
+  unconfiguredSerials: Set<string>;
+}> = ({ structures, gridCols: propCols, gridRows: propRows, unconfiguredSerials }) => {
   const items = structures.map((s, idx) => ({
     id: s.id,
     type: s.type,
-    x: s.tileX ?? (idx % 3) * 5 + 1,
-    y: s.tileY ?? Math.floor(idx / 3) * 4 + 1,
-    wt: s.wTiles ?? 4,
-    ht: s.hTiles ?? 3,
+    tileX: s.tileX ?? (idx % 2) * 5 + 1,
+    tileY: s.tileY ?? Math.floor(idx / 2) * 4 + 1,
+    wTiles: s.wTiles ?? 4,
+    hTiles: s.hTiles ?? 3,
     attn: ensureControllers(s).some((c) => c.status === 'ATTENTION' || unconfiguredSerials.has(c.serial)),
   }));
-  const minX = items.length > 0 ? Math.min(...items.map((n) => n.x)) : 0;
-  const minY = items.length > 0 ? Math.min(...items.map((n) => n.y)) : 0;
-  const maxX = items.length > 0 ? Math.max(...items.map((n) => n.x + n.wt)) : 12;
-  const maxY = items.length > 0 ? Math.max(...items.map((n) => n.y + n.ht)) : 8;
-  const spanX = Math.max(4, maxX - minX);
-  const spanY = Math.max(4, maxY - minY);
-  const scale = Math.min((w - 32) / spanX, (h - 24) / spanY);
-  const ox = (w - spanX * scale) / 2;
-  const oy = (h - spanY * scale) / 2;
+  const maxX = items.reduce((m, s) => Math.max(m, s.tileX + s.wTiles), 10);
+  const maxY = items.reduce((m, s) => Math.max(m, s.tileY + s.hTiles), 8);
+  const cols = propCols ?? Math.max(12, maxX + 1);
+  const rows = propRows ?? Math.max(10, maxY + 1);
+
+  const pTop0 = webIsoToScreen(0, 0, 0, cols, rows);
+  const pTop1 = webIsoToScreen(cols, 0, 0, cols, rows);
+  const pTop2 = webIsoToScreen(cols, rows, 0, cols, rows);
+  const pTop3 = webIsoToScreen(0, rows, 0, cols, rows);
+  const pBot1 = webIsoToScreen(cols, 0, -18, cols, rows);
+  const pBot2 = webIsoToScreen(cols, rows, -18, cols, rows);
+  const pBot3 = webIsoToScreen(0, rows, -18, cols, rows);
+  const topPeak = webIsoToScreen(0, 0, 58, cols, rows);
+
+  const minX = Math.min(pTop3[0], pBot3[0], pTop0[0]) - 18;
+  const maxXp = Math.max(pTop1[0], pBot1[0], pTop2[0]) + 18;
+  const minY = Math.min(topPeak[1], pTop0[1] - 42) - 10;
+  const maxYp = pBot2[1] + 16;
+  const vbW = Math.max(120, maxXp - minX);
+  const vbH = Math.max(80, maxYp - minY);
+
+  const sorted = [...items].sort(
+    (a, b) => a.tileX + a.tileY + (a.wTiles + a.hTiles) * 0.5 - (b.tileX + b.tileY + (b.wTiles + b.hTiles) * 0.5)
+  );
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: '100%', display: 'block' }} preserveAspectRatio="xMidYMid meet">
-      <rect x="0" y="0" width={w} height={h} fill="#0F172A" />
-      {[0.25, 0.5, 0.75].map((r) => (
-        <line key={`gx-${r}`} x1={w * r} y1="0" x2={w * r} y2={h} stroke="#1E293B" strokeWidth="0.8" />
-      ))}
-      {[0.33, 0.66].map((r) => (
-        <line key={`gy-${r}`} x1="0" y1={h * r} x2={w} y2={h * r} stroke="#1E293B" strokeWidth="0.8" />
-      ))}
-      {items.map((it) => {
-        const rx = ox + (it.x - minX) * scale;
-        const ry = oy + (it.y - minY) * scale;
-        const rw = Math.max(12, it.wt * scale - 2);
-        const rh = Math.max(10, it.ht * scale - 2);
-        const stroke = it.attn ? '#F59E0B' : '#34D399';
-        if (it.type === 'silos' || it.type === 'water_tank') {
-          const rTank = Math.min(rw / 4.4, rh / 2.3);
+    <svg viewBox={`${minX.toFixed(1)} ${minY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}`} style={{ width: '100%', height: '100%', display: 'block' }} preserveAspectRatio="xMidYMid meet">
+      <rect x={minX} y={minY} width={vbW} height={vbH} fill="#F1F5F9" />
+      <polygon points={`${ptStr(pTop1)} ${ptStr(pTop2)} ${ptStr(pBot2)} ${ptStr(pBot1)}`} fill="#CBD5E1" stroke="#94A3B8" strokeWidth="0.9" />
+      <polygon points={`${ptStr(pTop3)} ${ptStr(pTop2)} ${ptStr(pBot2)} ${ptStr(pBot3)}`} fill="#94A3B8" stroke="#64748B" strokeWidth="0.9" />
+      <polygon points={`${ptStr(pTop0)} ${ptStr(pTop1)} ${ptStr(pTop2)} ${ptStr(pTop3)}`} fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.2" />
+      {rows >= 6 &&
+        Array.from({ length: cols }).map((_, rx) => {
+          const rA = webIsoToScreen(rx, 4, 0.5, cols, rows);
+          const rB = webIsoToScreen(rx + 1, 4, 0.5, cols, rows);
+          const rC = webIsoToScreen(rx + 1, 5, 0.5, cols, rows);
+          const rD = webIsoToScreen(rx, 5, 0.5, cols, rows);
+          return <polygon key={`rd-${rx}`} points={`${ptStr(rA)} ${ptStr(rB)} ${ptStr(rC)} ${ptStr(rD)}`} fill="#E2E8F0" stroke="#CBD5E1" strokeWidth="0.5" />;
+        })}
+      {sorted.map((s) => {
+        const roofStroke = s.attn ? '#F59E0B' : '#38BDF8';
+        if (s.type === 'beds') {
+          const p0 = webIsoToScreen(s.tileX, s.tileY, 1, cols, rows);
+          const p1 = webIsoToScreen(s.tileX + s.wTiles, s.tileY, 1, cols, rows);
+          const p2 = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, 1, cols, rows);
+          const p3 = webIsoToScreen(s.tileX, s.tileY + s.hTiles, 1, cols, rows);
           return (
-            <g key={it.id}>
-              <rect x={rx} y={ry} width={rw} height={rh} rx="4" fill="#1E293B" stroke={it.attn ? '#F59E0B' : '#38BDF8'} strokeWidth="1.1" />
-              <circle cx={rx + rw * 0.33} cy={ry + rh / 2} r={rTank} fill="#0EA5E9" stroke="#BAE6FD" strokeWidth="0.9" />
-              <circle cx={rx + rw * 0.68} cy={ry + rh / 2} r={rTank} fill="#0284C7" stroke="#BAE6FD" strokeWidth="0.9" />
+            <g key={s.id}>
+              <polygon points={`${ptStr(p0)} ${ptStr(p1)} ${ptStr(p2)} ${ptStr(p3)}`} fill="rgba(255,255,255,0.95)" stroke={s.attn ? '#F59E0B' : '#CBD5E1'} strokeWidth="1.2" />
+              {Array.from({ length: s.wTiles * 2 }).map((_, ci) =>
+                Array.from({ length: Math.max(2, s.hTiles * 2) }).map((__, rj) => {
+                  const pt = webIsoToScreen(s.tileX + (ci + 0.5) * 0.5, s.tileY + (rj + 0.5) * 0.5, 4.5, cols, rows);
+                  return <circle key={`c-${ci}-${rj}`} cx={pt[0]} cy={pt[1]} r="3" fill={s.attn ? '#F59E0B' : '#10B981'} stroke="#047857" strokeWidth="0.5" />;
+                })
+              )}
             </g>
           );
         }
-        if (it.type === 'beds') {
+        if (s.type === 'silos' || s.type === 'water_tank') {
+          const p0 = webIsoToScreen(s.tileX, s.tileY, 1, cols, rows);
+          const p1 = webIsoToScreen(s.tileX + s.wTiles, s.tileY, 1, cols, rows);
+          const p2 = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, 1, cols, rows);
+          const p3 = webIsoToScreen(s.tileX, s.tileY + s.hTiles, 1, cols, rows);
+          const t1 = webIsoToScreen(s.tileX + 0.8, s.tileY + s.hTiles / 2, 2, cols, rows);
+          const t2 = webIsoToScreen(s.tileX + s.wTiles - 0.8, s.tileY + s.hTiles / 2, 2, cols, rows);
+          const sh = 40;
           return (
-            <g key={it.id}>
-              <rect x={rx} y={ry} width={rw} height={rh} rx="3" fill="#143322" stroke={it.attn ? '#F59E0B' : '#4ADE80'} strokeWidth="1.1" />
-              {[0.3, 0.5, 0.7].map((f) => <line key={f} x1={rx + 3} y1={ry + rh * f} x2={rx + rw - 3} y2={ry + rh * f} stroke="#4ADE80" strokeWidth="1.2" />)}
+            <g key={s.id}>
+              <polygon points={`${ptStr(p0)} ${ptStr(p1)} ${ptStr(p2)} ${ptStr(p3)}`} fill="rgba(226,232,240,0.88)" stroke={s.attn ? '#F59E0B' : '#94A3B8'} strokeWidth="1.1" />
+              {[t1, t2].map((tb, idx) => (
+                <g key={idx}>
+                  <path d={`M ${tb[0] - 12},${tb[1]} L ${tb[0] - 12},${tb[1] - sh} A 12,6 0 0,1 ${tb[0] + 12},${tb[1] - sh} L ${tb[0] + 12},${tb[1]} A 12,6 0 0,1 ${tb[0] - 12},${tb[1]} Z`} fill="#CBD5E1" stroke="#64748B" strokeWidth="0.8" />
+                  <ellipse cx={tb[0]} cy={tb[1] - sh} rx="12" ry="6" fill="#E2E8F0" stroke="#94A3B8" strokeWidth="0.8" />
+                </g>
+              ))}
             </g>
           );
         }
-        if (it.type === 'headhouse') {
-          return <rect key={it.id} x={rx} y={ry} width={rw} height={rh} rx="3" fill="#334155" stroke={it.attn ? '#F59E0B' : '#94A3B8'} strokeWidth="1.1" />;
-        }
-        if (it.type === 'polyhouse') {
+        if (s.type === 'headhouse') {
+          const hh = 28;
+          const p1 = webIsoToScreen(s.tileX + s.wTiles, s.tileY, 2, cols, rows);
+          const p2 = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, 2, cols, rows);
+          const p3 = webIsoToScreen(s.tileX, s.tileY + s.hTiles, 2, cols, rows);
+          const w0 = webIsoToScreen(s.tileX, s.tileY, hh, cols, rows);
+          const w1 = webIsoToScreen(s.tileX + s.wTiles, s.tileY, hh, cols, rows);
+          const w2 = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, hh, cols, rows);
+          const w3 = webIsoToScreen(s.tileX, s.tileY + s.hTiles, hh, cols, rows);
           return (
-            <g key={it.id}>
-              <rect x={rx} y={ry} width={rw} height={rh} rx="6" fill="#164E63" stroke={it.attn ? '#F59E0B' : '#38BDF8'} strokeWidth="1.1" />
-              {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={rx + rw * f} y1={ry + 2} x2={rx + rw * f} y2={ry + rh - 2} stroke="#7DD3FC" strokeWidth="0.8" />)}
+            <g key={s.id}>
+              <polygon points={`${ptStr(p1)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w1)}`} fill="#E2E8F0" stroke="#94A3B8" strokeWidth="0.9" />
+              <polygon points={`${ptStr(p3)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w3)}`} fill="#CBD5E1" stroke="#94A3B8" strokeWidth="0.9" />
+              <polygon points={`${ptStr(w0)} ${ptStr(w1)} ${ptStr(w2)} ${ptStr(w3)}`} fill="#F1F5F9" stroke={s.attn ? '#F59E0B' : '#94A3B8'} strokeWidth="1.1" />
             </g>
           );
         }
+        const wallH = 34;
+        const ridgeH = 50;
+        const p0 = webIsoToScreen(s.tileX, s.tileY, 2, cols, rows);
+        const p1 = webIsoToScreen(s.tileX + s.wTiles, s.tileY, 2, cols, rows);
+        const p2 = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, 2, cols, rows);
+        const p3 = webIsoToScreen(s.tileX, s.tileY + s.hTiles, 2, cols, rows);
+        const w0 = webIsoToScreen(s.tileX, s.tileY, wallH, cols, rows);
+        const w1 = webIsoToScreen(s.tileX + s.wTiles, s.tileY, wallH, cols, rows);
+        const w2 = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, wallH, cols, rows);
+        const w3 = webIsoToScreen(s.tileX, s.tileY + s.hTiles, wallH, cols, rows);
+        const r1s = webIsoToScreen(s.tileX, s.tileY + s.hTiles * 0.25, ridgeH, cols, rows);
+        const r1e = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles * 0.25, ridgeH, cols, rows);
+        const r2s = webIsoToScreen(s.tileX, s.tileY + s.hTiles * 0.75, ridgeH, cols, rows);
+        const r2e = webIsoToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles * 0.75, ridgeH, cols, rows);
         return (
-          <g key={it.id}>
-            <rect x={rx} y={ry} width={rw} height={rh} rx="3" fill="#14532D" stroke={stroke} strokeWidth="1.1" />
-            <line x1={rx + 2} y1={ry + rh * 0.5} x2={rx + rw - 2} y2={ry + rh * 0.5} stroke="#A7F3D0" strokeWidth="1.1" />
+          <g key={s.id}>
+            <polygon points={`${ptStr(p0)} ${ptStr(p1)} ${ptStr(p2)} ${ptStr(p3)}`} fill="rgba(240,253,244,0.78)" stroke={s.attn ? '#F59E0B' : '#CBD5E1'} strokeWidth="1.1" />
+            <polygon points={`${ptStr(p1)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w1)}`} fill="rgba(241,245,249,0.68)" stroke="#94A3B8" strokeWidth="0.8" />
+            <polygon points={`${ptStr(p3)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w3)}`} fill="rgba(203,213,225,0.74)" stroke="#64748B" strokeWidth="0.8" />
+            <polygon points={`${ptStr(w0)} ${ptStr(w1)} ${ptStr(r1e)} ${ptStr(r1s)}`} fill={s.attn ? 'rgba(254,243,199,0.65)' : 'rgba(186,230,253,0.55)'} stroke={roofStroke} strokeWidth="0.9" />
+            <polygon points={`${ptStr(r1s)} ${ptStr(r1e)} ${ptStr(r2e)} ${ptStr(r2s)}`} fill={s.attn ? 'rgba(253,230,138,0.45)' : 'rgba(224,242,254,0.45)'} stroke={roofStroke} strokeWidth="0.9" />
+            <polygon points={`${ptStr(r2s)} ${ptStr(r2e)} ${ptStr(w2)} ${ptStr(w3)}`} fill={s.attn ? 'rgba(254,243,199,0.65)' : 'rgba(186,230,253,0.55)'} stroke={roofStroke} strokeWidth="0.9" />
           </g>
         );
       })}
@@ -207,6 +294,7 @@ interface PhoneAppViewProps {
 type MobileScreen =
   | 'trends'
   | 'yield'
+  | 'yield_crop'
   | 'farms'
   | 'alarms'
   | 'profile'
@@ -277,6 +365,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const SCREEN_LABELS: Record<MobileScreen, string> = {
     trends: 'Trends',
     yield: 'Yield',
+    yield_crop: 'Crop Records',
     farms: 'Farms',
     alarms: 'Alarms',
     profile: 'Profile',
@@ -292,6 +381,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     controllers: 'facilities',
     link_controller: 'controllers',
     controller_detail: 'controllers',
+    yield_crop: 'yield',
   };
 
   const [activeScreen, setActiveScreen] = useState<MobileScreen>('farms');
@@ -334,7 +424,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   useEffect(() => {
     setShowAddFacForm(false);
     setShowYieldCalc(false);
-    setShowDockQuickFilter(false);
+    setShowFilterModal(false);
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
 
@@ -369,10 +459,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [gateways] = useState(() =>
     farms.map((f, i) => ({ id: `IL-PI-0${i + 1}`, name: `IntelliLink Gateway #0${i + 1}`, farmId: f.id, ip: `192.168.${10 + i * 10}.2` }))
   );
-  const [trendsTimeframe, setTrendsTimeframe] = useState<'24H' | '7D'>('24H');
+  const [trendsTimeframe, setTrendsTimeframe] = useState<StandardTimeFilter>('24H');
   const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(null);
   const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
-  const [yieldPeriod, setYieldPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+  const [yieldPeriod, setYieldPeriod] = useState<StandardTimeFilter>('30D');
+  const [activeYieldCrop, setActiveYieldCrop] = useState<string>('');
   const [showRecipeManual, setShowRecipeManual] = useState(false);
   const [gatewayLogs, setGatewayLogs] = useState([
     { id: 'gl-1', pi: 'IL-PI-01', ts: '08:42', level: 'OK', msg: 'TLS heartbeat OK · polling serial channels' },
@@ -384,11 +475,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   ]);
   const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
   const [alarmSubTab, setAlarmSubTab] = useState<'active' | 'history'>('active');
-  const [alarmTimeframe, setAlarmTimeframe] = useState<'24H' | '7D'>('24H');
+  const [alarmFarmId, setAlarmFarmId] = useState<string>('ALL');
+  const [alarmTimeframe, setAlarmTimeframe] = useState<StandardTimeFilter>('24H');
   const historicalAlarms = [
-    { id: 'h-1', tf: '24H', sev: 'CRITICAL', res: 'LOCKOUT', ts: 'Today 07:42', reason: 'ID-4402-MY · EC 1.48 < 1.6 mS', dur: '14m' },
-    { id: 'h-2', tf: '24H', sev: 'WARNING', res: 'AUTO-CLEARED', ts: 'Today 05:18', reason: 'AG-8841-NZ · pH 6.45 > 6.4', dur: '8m' },
-    { id: 'h-3', tf: '7D', sev: 'CRITICAL', res: 'LOCKOUT', ts: '3d ago 14:11', reason: 'AG-8840-NZ · pH 7.00 > 6.4', dur: '35m' },
+    { id: 'h-1', farmName: farms[0]?.name || '', tf: '24H', sev: 'CRITICAL', res: 'LOCKOUT', ts: 'Today 07:42', reason: 'ID-4402-MY · EC 1.48 < 1.6 mS', dur: '14m' },
+    { id: 'h-2', farmName: farms[0]?.name || '', tf: '24H', sev: 'WARNING', res: 'AUTO-CLEARED', ts: 'Today 05:18', reason: 'AG-8841-NZ · pH 6.45 > 6.4', dur: '8m' },
+    { id: 'h-3', farmName: farms[0]?.name || '', tf: '7D', sev: 'CRITICAL', res: 'LOCKOUT', ts: '3d ago 14:11', reason: 'AG-8840-NZ · pH 7.00 > 6.4', dur: '35m' },
   ];
 
   // Yield Calculator & Harvest Batches CRUD
@@ -403,12 +495,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     { id: 'b-06', batchCode: '2026-B06-PEP', farmId: 'farm-cameron-01', date: daysAgoIso(14), crop: 'Snack Peppers & Cucumbers', totalKg: 9720, areaSqM: 180, yieldDensity: 54.0, gradeAPercent: 94.6 },
     { id: 'b-04', batchCode: '2026-B04-STR', farmId: 'farm-genting-02', date: daysAgoIso(12), crop: 'Albion Everbearing Strawberries', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
   ]);
-  const [collapsedYieldGraphs, setCollapsedYieldGraphs] = useState<Record<string, boolean>>({});
+  const [collapsedYieldCrops, setCollapsedYieldCrops] = useState<Record<string, boolean>>({});
   const [unconfiguredSerials, setUnconfiguredSerials] = useState<string[]>(['AG-8842-NZ']);
-  const [fabSide, setFabSide] = useState<'right' | 'left'>('right');
-  const [showDockQuickFilter, setShowDockQuickFilter] = useState(false);
-  const [dockSideToast, setDockSideToast] = useState<string | null>(null);
-  const dockHoldTimerRef = useRef<number | null>(null);
+  const [dockPos, setDockPos] = useState<{ right: number; bottom: number }>({ right: 14, bottom: 68 });
+  const dockDragRef = useRef<{ startX: number; startY: number; startRight: number; startBottom: number; moved: boolean } | null>(null);
+  const suppressDockClickRef = useRef(false);
+  const [showFilterModal, setShowFilterModal] = useState(false);
   const autoOpenConfigRef = useRef(false);
   const [showYieldCalc, setShowYieldCalc] = useState(false);
   const [yCrop, setYCrop] = useState('Crisphead Lettuce');
@@ -523,9 +615,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const attentionCount = farms.reduce(
     (sum, f) =>
       sum +
-      f.structures.filter((s) =>
-        ensureControllers(s).some((c) => c.status === 'ATTENTION')
-      ).length,
+      f.structures.reduce(
+        (fs, s) =>
+          fs +
+          ensureControllers(s).filter(
+            (c) => c.status === 'ATTENTION' || unconfiguredSerials.includes(c.serial)
+          ).length,
+        0
+      ),
     0
   );
 
@@ -800,39 +897,28 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       >
 
         {/* ================= TAB 1: TRENDS (EC / PH / VPD + INTELLILINK SCHEMATIC) ================= */}
-        {activeScreen === 'trends' && (
+        {activeScreen === 'trends' && (() => {
+          const trendLabels =
+            trendsTimeframe === '24H'
+              ? ['00:00', '08:00', '16:00', 'Now']
+              : trendsTimeframe === '7D'
+                ? ['7d', '5d', '2d', 'Today']
+                : trendsTimeframe === '30D'
+                  ? ['30d', '20d', '10d', 'Today']
+                  : trendsTimeframe === '90D'
+                    ? ['90d', '60d', '30d', 'Today']
+                    : ['12m', '8m', '4m', 'Now'];
+          return (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+              <div style={{ minWidth: 0, flex: '1 1 150px' }}>
                 <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Trends & Link Health</h3>
-                <div style={{ fontSize: '11px', color: '#6B7280' }}>Farm-Specific EC · pH · VPD</div>
+                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{selectedFarm.name}</div>
               </div>
-              <div style={{ display: 'flex', backgroundColor: '#E5E7EB', borderRadius: '999px', padding: '3px' }}>
-                {(['24H', '7D'] as const).map((tf) => (
-                  <button
-                    key={tf}
-                    onClick={() => setTrendsTimeframe(tf)}
-                    style={{ padding: '4px 10px', borderRadius: '999px', border: 'none', backgroundColor: trendsTimeframe === tf ? '#0F172A' : 'transparent', color: trendsTimeframe === tf ? '#FFFFFF' : '#4B5563', fontSize: '10.5px', fontWeight: 800, cursor: 'pointer' }}
-                  >
-                    {tf}
-                  </button>
-                ))}
-              </div>
+              <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
+                {getTimeFilterLabel(trendsTimeframe)}
+              </span>
             </div>
-
-            <select
-              value={selectedFarm.id}
-              onChange={(e) => {
-                const idx = farms.findIndex((f) => f.id === e.target.value);
-                setSelectedFarmId(e.target.value);
-                if (idx >= 0) onActiveFarmIndexChange?.(idx);
-              }}
-              style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '12px', fontWeight: 700, color: '#111827' }}
-            >
-              {farms.map((f) => (
-                <option key={f.id} value={f.id}>{f.name}</option>
-              ))}
-            </select>
 
             {[
               { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
@@ -845,7 +931,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
                 </div>
                 <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '2px' }}>{ch.band}</div>
-                <WebTrendChart values={ch.vals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={trendsTimeframe === '24H' ? ['00:00', '08:00', '16:00', 'Now'] : ['7d', '5d', '2d', 'Today']} />
+                <WebTrendChart values={ch.vals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={trendLabels} />
               </div>
             ))}
 
@@ -876,173 +962,231 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
-        {/* ================= TAB 2: YIELD CALCULATOR & LOG CRUD (GROUPED BY CROP) ================= */}
+        {/* ================= TAB 2: YIELD OVERVIEW (COLLAPSIBLE PER CROP -> OPEN CROP PAGE) ================= */}
         {activeScreen === 'yield' && (() => {
           const farmYieldBatches = yieldBatches.filter((b) => b.farmId === selectedFarm.id);
           const cropOpts = Array.from(new Set([...selectedFarm.structures.filter((s) => s.metrics.ec > 0).map((s) => s.crop), ...farmYieldBatches.map((b) => b.crop)]));
+          const maxDays = getTimeFilterMaxDays(yieldPeriod);
           const periodCheck = (iso: string) => {
             const d = new Date(iso);
             if (Number.isNaN(d.getTime())) return true;
-            const age = Math.max(0, (Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
-            if (yieldPeriod === 'Month') return age <= 35;
-            if (yieldPeriod === 'Quarter') return age <= 95;
-            return age <= 370;
+            return Math.max(0, (Date.now() - d.getTime()) / (1000 * 60 * 60 * 24)) <= maxDays;
           };
           const periodBatches = farmYieldBatches.filter((b) => periodCheck(b.date));
-          const cropListRaw = yieldCropFilter === 'ALL'
-            ? Array.from(new Set([...periodBatches.map((b) => b.crop), ...farmYieldBatches.map((b) => b.crop)]))
-            : [yieldCropFilter];
-          const cropList = cropListRaw.length > 0 ? cropListRaw : cropOpts.slice(0, 1);
+          const cropListRaw = yieldCropFilter === 'ALL' ? cropOpts : [yieldCropFilter];
+          const cropList = cropListRaw.length > 0 ? cropListRaw : ['Vine Tomatoes (Campari F1)'];
 
           return (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Farm Yield & Calculator</h3>
-
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
-                <select value={selectedFarm.id} onChange={(e) => { setSelectedFarmId(e.target.value); setYieldCropFilter('ALL'); }} style={{ width: '100%', minWidth: 0, padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700, textOverflow: 'ellipsis' }}>
-                  {farms.map((f) => <option key={f.id} value={f.id}>{f.name.split(' ')[0]}</option>)}
-                </select>
-                <select value={yieldCropFilter} onChange={(e) => setYieldCropFilter(e.target.value)} style={{ width: '100%', minWidth: 0, padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700, textOverflow: 'ellipsis' }}>
-                  <option value="ALL">All Crops</option>
-                  {cropOpts.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
+            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                <div style={{ minWidth: 0, flex: '1 1 150px' }}>
+                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Yield & Calculator</h3>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>
+                    {yieldCropFilter === 'ALL' ? selectedFarm.name : `${selectedFarm.name} · ${yieldCropFilter}`}
+                  </div>
+                </div>
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
+                  {getTimeFilterLabel(yieldPeriod)}
+                </span>
               </div>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                {(['Month', 'Quarter', 'Year'] as const).map((p) => (
-                  <button key={p} onClick={() => setYieldPeriod(p)} style={{ flex: 1, padding: '5px', borderRadius: '7px', border: `1px solid ${yieldPeriod === p ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldPeriod === p ? '#F0FDF4' : '#FFFFFF', color: yieldPeriod === p ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>{p}</button>
+
+              {cropList.map((cropName) => {
+                const items = periodBatches.filter((b) => b.crop.toLowerCase() === cropName.toLowerCase());
+                const totalKgCrop = items.reduce((s, x) => s + x.totalKg, 0);
+                const meanDens = items.length > 0 ? items.reduce((s, x) => s + x.yieldDensity, 0) / items.length : 38.0;
+                const meanGradeA = items.length > 0 ? (items.reduce((s, x) => s + x.gradeAPercent, 0) / items.length).toFixed(1) : '0.0';
+                const isCollapsed = Boolean(collapsedYieldCrops[cropName]);
+                const series = items.length >= 2 ? [...items].reverse().map((x) => x.yieldDensity) : [meanDens * 0.86, meanDens * 0.93, meanDens];
+                const cLabels = items.length >= 2 ? [...items].reverse().map((x) => x.date.slice(5)) : ['P1', 'P2', 'Now'];
+
+                return (
+                  <div key={cropName} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                      <div style={{ minWidth: 0, flex: '1 1 130px' }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{cropName}</div>
+                        <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{items.length} records</div>
+                      </div>
+                      <button
+                        onClick={() => setCollapsedYieldCrops((p) => ({ ...p, [cropName]: !p[cropName] }))}
+                        style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
+                      >
+                        {isCollapsed ? 'Expand' : 'Collapse'}
+                      </button>
+                    </div>
+
+                    {!isCollapsed && (
+                      <>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
+                          <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                            <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Harvest</div>
+                            <div style={{ fontSize: '13px', fontWeight: 800 }}>{totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}</div>
+                          </div>
+                          <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                            <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density</div>
+                            <div style={{ fontSize: '13px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
+                          </div>
+                          <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                            <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A</div>
+                            <div style={{ fontSize: '13px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}%</div>
+                          </div>
+                        </div>
+                        <WebTrendChart
+                          values={series}
+                          safeMin={Number((meanDens * 0.88).toFixed(1))}
+                          safeMax={Number((meanDens * 1.08).toFixed(1))}
+                          color="#15803D"
+                          decimals={1}
+                          unit="kg/m²"
+                          showAllDots
+                          labels={cLabels}
+                        />
+                      </>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #F3F4F6', paddingTop: '8px' }}>
+                      <button
+                        onClick={() => {
+                          setActiveYieldCrop(cropName);
+                          setYCrop(cropName);
+                          navigateTo('yield_crop');
+                        }}
+                        style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10.5px', fontWeight: 800, padding: '5px 10px', borderRadius: '7px', cursor: 'pointer' }}
+                      >
+                        Open Crop Records ›
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Sparkles size={14} color="#15803D" /> AI Crop Feeding Recipes
+                </div>
+                {appliedRecipeMsg && <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{appliedRecipeMsg}</div>}
+                {[
+                  { crop: 'Vine Tomatoes · Bloom', ec: 2.4, ph: 5.8, vpd: 1.15 },
+                  { crop: 'Albion Strawberries · Peak', ec: 1.8, ph: 5.7, vpd: 1.05 },
+                ].map((rec) => (
+                  <div key={rec.crop} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{rec.crop}</div>
+                      <div style={{ fontSize: '10.5px', color: '#475569' }}>EC {rec.ec} · pH {rec.ph} · VPD {rec.vpd}</div>
+                    </div>
+                    <button
+                      onClick={() => { setTargetEC(rec.ec); setAppliedRecipeMsg(`Applied ${rec.crop} (EC ${rec.ec})`); }}
+                      style={{ padding: '4px 8px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Apply
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
+          );
+        })()}
 
-            {showYieldCalc && (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <input type="text" placeholder="Crop Name" value={yCrop} onChange={(e) => setYCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
-                  <input type="number" placeholder="Total kg" value={yKg} onChange={(e) => setYKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                  <input type="number" placeholder="Area m²" value={yArea} onChange={(e) => setYArea(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                  <input type="number" placeholder="Grade A kg" value={yGradeAKg} onChange={(e) => setYGradeAKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+        {/* ================= CROP YIELD DETAIL & RECORD CREATION PAGE ================= */}
+        {activeScreen === 'yield_crop' && (() => {
+          const cropName = activeYieldCrop || 'Vine Tomatoes (Campari F1)';
+          const maxDays = getTimeFilterMaxDays(yieldPeriod);
+          const cropBatches = yieldBatches.filter((b) => {
+            if (b.farmId !== selectedFarm.id) return false;
+            const sameCrop = b.crop.toLowerCase() === cropName.toLowerCase() || b.crop.toLowerCase().includes(cropName.toLowerCase().split(' ')[0]);
+            if (!sameCrop) return false;
+            const d = new Date(b.date);
+            if (Number.isNaN(d.getTime())) return true;
+            return Math.max(0, (Date.now() - d.getTime()) / (1000 * 60 * 60 * 24)) <= maxDays;
+          });
+          const totalKgCrop = cropBatches.reduce((s, x) => s + x.totalKg, 0);
+          const meanDens = cropBatches.length > 0 ? cropBatches.reduce((s, x) => s + x.yieldDensity, 0) / cropBatches.length : 35.0;
+          const meanGradeA = cropBatches.length > 0 ? (cropBatches.reduce((s, x) => s + x.gradeAPercent, 0) / cropBatches.length).toFixed(1) : '0.0';
+
+          return (
+            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                <div style={{ minWidth: 0, flex: '1 1 150px' }}>
+                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0 }}>{cropName}</h3>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{selectedFarm.name} · Records & Calculator</div>
                 </div>
-                <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: '#F0FDF4', fontSize: '11px', fontFamily: 'monospace', color: '#15803D' }}>
-                  Density = {((parseFloat(yKg) || 0) / Math.max(1, parseFloat(yArea) || 1)).toFixed(1)} kg/m² · Grade A = {Math.min(100, (((parseFloat(yGradeAKg) || 0) / Math.max(1, parseFloat(yKg) || 1)) * 100)).toFixed(1)}%
-                </div>
-                <button
-                  onClick={() => {
-                    const kg = parseFloat(yKg) || 0;
-                    const area = Math.max(1, parseFloat(yArea) || 1);
-                    const gKg = parseFloat(yGradeAKg) || kg;
-                    if (kg <= 0 || !yCrop.trim()) return;
-                    setYieldBatches((prev) => [{
-                      id: `b-${Date.now()}`,
-                      batchCode: `2026-B0${prev.length + 1}`,
-                      farmId: selectedFarm.id,
-                      date: daysAgoIso(0),
-                      crop: yCrop.trim(),
-                      totalKg: kg,
-                      areaSqM: area,
-                      yieldDensity: Number((kg / area).toFixed(1)),
-                      gradeAPercent: Number(Math.min(100, (gKg / kg) * 100).toFixed(1)),
-                    }, ...prev]);
-                    setShowYieldCalc(false);
-                  }}
-                  style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Save Harvest Record
-                </button>
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
+                  {getTimeFilterLabel(yieldPeriod)}
+                </span>
               </div>
-            )}
 
-            {cropList.map((cropName) => {
-              const items = periodBatches.filter((b) => b.crop.toLowerCase() === cropName.toLowerCase());
-              const totalKgCrop = items.reduce((s, x) => s + x.totalKg, 0);
-              const meanDens = items.length > 0 ? items.reduce((s, x) => s + x.yieldDensity, 0) / items.length : 38.0;
-              const meanGradeA = items.length > 0 ? (items.reduce((s, x) => s + x.gradeAPercent, 0) / items.length).toFixed(1) : '0.0';
-              const isCollapsed = Boolean(collapsedYieldGraphs[cropName]);
-              const series = items.length >= 2 ? [...items].reverse().map((x) => x.yieldDensity) : [meanDens * 0.86, meanDens * 0.93, meanDens];
-              const cLabels = items.length >= 2 ? [...items].reverse().map((x) => x.date.slice(5)) : (yieldPeriod === 'Month' ? ['W1', 'W2', 'Now'] : ['P1', 'P2', 'Now']);
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Harvest</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800 }}>{totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}</div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                  <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}%</div>
+                </div>
+              </div>
 
-              return (
-                <div key={cropName} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                    <div style={{ minWidth: 0, flex: '1 1 130px' }}>
-                      <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{cropName}</div>
-                      <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{items.length} records ({yieldPeriod})</div>
-                    </div>
-                    <button
-                      onClick={() => setCollapsedYieldGraphs((p) => ({ ...p, [cropName]: !p[cropName] }))}
-                      style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
-                    >
-                      {isCollapsed ? 'Show Graph' : 'Hide Graph'}
-                    </button>
-                  </div>
-
-                  {!isCollapsed && (
-                    <WebTrendChart
-                      values={series}
-                      safeMin={Number((meanDens * 0.88).toFixed(1))}
-                      safeMax={Number((meanDens * 1.08).toFixed(1))}
-                      color="#15803D"
-                      decimals={1}
-                      unit="kg/m²"
-                      showAllDots
-                      labels={cLabels}
-                    />
-                  )}
-
+              {showYieldCalc ? (
+                <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>Create Yield Record</div>
+                  <input type="text" placeholder="Crop Name" value={yCrop} onChange={(e) => setYCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
-                    <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                      <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Total</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800 }}>{totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}</div>
-                    </div>
-                    <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                      <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
-                    </div>
-                    <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
-                      <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}%</div>
-                    </div>
+                    <input type="number" placeholder="Total kg" value={yKg} onChange={(e) => setYKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+                    <input type="number" placeholder="Area m²" value={yArea} onChange={(e) => setYArea(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+                    <input type="number" placeholder="Grade A kg" value={yGradeAKg} onChange={(e) => setYGradeAKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                   </div>
-
-                  {items.map((item) => (
-                    <div key={item.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
-                        <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#111827' }}>{item.batchCode} · {item.date}</span>
-                        <button onClick={() => setYieldBatches((prev) => prev.filter((b) => b.id !== item.id))} style={{ background: 'none', border: 'none', color: '#DC2626', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>Delete</button>
-                      </div>
-                      <div style={{ fontSize: '11px', color: '#4B5563' }}>{item.totalKg} kg ({item.areaSqM} m²) · {item.yieldDensity} kg/m² · <strong style={{ color: '#15803D' }}>{item.gradeAPercent}% Gr A</strong></div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Sparkles size={14} color="#15803D" /> AI Crop Feeding Recipes
-              </div>
-              {appliedRecipeMsg && <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{appliedRecipeMsg}</div>}
-              {[
-                { crop: 'Vine Tomatoes · Bloom', ec: 2.4, ph: 5.8, vpd: 1.15 },
-                { crop: 'Albion Strawberries · Peak', ec: 1.8, ph: 5.7, vpd: 1.05 },
-              ].map((rec) => (
-                <div key={rec.crop} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{rec.crop}</div>
-                    <div style={{ fontSize: '10.5px', color: '#475569' }}>EC {rec.ec} · pH {rec.ph} · VPD {rec.vpd}</div>
+                  <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: '#F0FDF4', fontSize: '11px', fontFamily: 'monospace', color: '#15803D' }}>
+                    Density = {((parseFloat(yKg) || 0) / Math.max(1, parseFloat(yArea) || 1)).toFixed(1)} kg/m² · Grade A = {Math.min(100, (((parseFloat(yGradeAKg) || 0) / Math.max(1, parseFloat(yKg) || 1)) * 100)).toFixed(1)}%
                   </div>
                   <button
-                    onClick={() => { setTargetEC(rec.ec); setAppliedRecipeMsg(`Applied ${rec.crop} (EC ${rec.ec})`); }}
-                    style={{ padding: '4px 8px', borderRadius: '6px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                    onClick={() => {
+                      const kg = parseFloat(yKg) || 0;
+                      const area = Math.max(1, parseFloat(yArea) || 1);
+                      const gKg = parseFloat(yGradeAKg) || kg;
+                      if (kg <= 0 || !yCrop.trim()) return;
+                      setYieldBatches((prev) => [{
+                        id: `b-${Date.now()}`,
+                        batchCode: `2026-B0${prev.length + 1}`,
+                        farmId: selectedFarm.id,
+                        date: daysAgoIso(0),
+                        crop: yCrop.trim(),
+                        totalKg: kg,
+                        areaSqM: area,
+                        yieldDensity: Number((kg / area).toFixed(1)),
+                        gradeAPercent: Number(Math.min(100, (gKg / kg) * 100).toFixed(1)),
+                      }, ...prev]);
+                      setShowYieldCalc(false);
+                    }}
+                    style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
                   >
-                    Apply
+                    Save Harvest Record
                   </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setShowYieldCalc(true)}
+                  style={{ padding: '9px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                >
+                  + Create Yield Record for {cropName}
+                </button>
+              )}
+
+              {cropBatches.map((item) => (
+                <div key={item.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#FFFFFF', borderRadius: '10px', padding: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{item.batchCode} · {item.date}</span>
+                    <button onClick={() => setYieldBatches((prev) => prev.filter((b) => b.id !== item.id))} style={{ background: 'none', border: 'none', color: '#DC2626', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>Delete</button>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#4B5563' }}>{item.totalKg} kg ({item.areaSqM} m²) · {item.yieldDensity} kg/m² · <strong style={{ color: '#15803D' }}>{item.gradeAPercent}% Gr A</strong></div>
                 </div>
               ))}
             </div>
-          </div>
           );
         })()}
 
@@ -1118,23 +1262,27 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             {farms.map((farm, idx) => {
               const ctrlCount = farm.structures.reduce((s, st) => s + ensureControllers(st).length, 0);
               const unconfSet = new Set(unconfiguredSerials);
-              const hasUnconfigured = farm.structures.some((st) => ensureControllers(st).some((c) => unconfSet.has(c.serial)));
-              const hasAttn = farm.structures.some((st) => ensureControllers(st).some((c) => c.status === 'ATTENTION' || unconfSet.has(c.serial)));
+              const attnCountFarm = farm.structures.reduce(
+                (fs, st) =>
+                  fs +
+                  ensureControllers(st).filter(
+                    (c) => c.status === 'ATTENTION' || unconfSet.has(c.serial)
+                  ).length,
+                0
+              );
+              const hasAttn = attnCountFarm > 0;
               const isEd = editingFarmId === farm.id;
               return (
                 <div key={farm.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '14px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
-                  {/* Unclickable fixed-size dynamic blueprint derived from Console Web design */}
-                  <div style={{ width: '100%', height: '126px', borderRadius: '10px', overflow: 'hidden', border: '1px solid #1E293B', marginBottom: '8px', pointerEvents: 'none' }}>
-                    <WebFarmDesignLogo structures={farm.structures} unconfiguredSerials={unconfSet} />
+                  {/* Unclickable fixed-size 2.5D Console Web isometric farm snapshot */}
+                  <div style={{ width: '100%', height: '132px', borderRadius: '10px', overflow: 'hidden', border: '1px solid #E2E8F0', backgroundColor: '#F1F5F9', marginBottom: '8px', pointerEvents: 'none' }}>
+                    <WebFarmDesignLogo structures={farm.structures} gridCols={farm.gridCols} gridRows={farm.gridRows} unconfiguredSerials={unconfSet} />
                   </div>
                   <div onClick={() => handleOpenFarm(farm.id, idx)} style={{ cursor: 'pointer' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7', color: hasAttn ? '#B45309' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                          {hasAttn ? 'ATTENTION' : 'ALL ONLINE'}
-                        </span>
-                        {hasUnconfigured && <span style={{ fontSize: '10px', fontWeight: 700, color: '#B45309' }}>Alarm not set</span>}
-                      </div>
+                      <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7', color: hasAttn ? '#B45309' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
+                        {hasAttn ? `${attnCountFarm} ATTENTION` : 'ALL ONLINE'}
+                      </span>
                       <span style={{ fontSize: '11px', color: '#6B7280' }}>{farm.location}</span>
                     </div>
                     <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>{farm.name}</h4>
@@ -1213,9 +1361,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             {selectedFarm.structures.map((struct) => {
               const ctrls = ensureControllers(struct);
-              const isAlert = ctrls.some((c) => c.status === 'ATTENTION');
-              const isUnconf = ctrls.some((c) => unconfiguredSerials.includes(c.serial));
-              const isAttn = isAlert || isUnconf;
+              const facAttnCount = ctrls.filter(
+                (c) => c.status === 'ATTENTION' || unconfiguredSerials.includes(c.serial)
+              ).length;
+              const isAttn = facAttnCount > 0;
               const isEd = editingFacId === struct.id;
               return (
                 <div key={struct.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px' }}>
@@ -1230,8 +1379,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
                       <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827', flex: 1, minWidth: 120 }}>{struct.name}</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-                        {isAlert && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>1 ALERT</span>}
-                        {isUnconf && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>ATTENTION · ALARM NOT SET</span>}
+                        {isAttn && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>{facAttnCount} ATTENTION</span>}
                         <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
                       </div>
                     </div>
@@ -1751,36 +1899,39 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & UNCONFIGURED ALERTS) ================= */}
+        {/* ================= TAB 4: ALARMS (CLEAN HEADER WORDING + FILTERED STATS + HISTORY) ================= */}
         {activeScreen === 'alarms' && (() => {
-          const filteredHist = historicalAlarms.filter((h) => (alarmTimeframe === '24H' ? h.tf === '24H' : true));
+          const alarmFarmObj = farms.find((f) => f.id === alarmFarmId);
+          const filteredHist = historicalAlarms.filter((h) => {
+            const matchFarm = alarmFarmId === 'ALL' || !alarmFarmObj || h.farmName === alarmFarmObj.name;
+            const matchTf = alarmTimeframe === '24H' ? h.tf === '24H' : true;
+            return matchFarm && matchTf;
+          });
           const lockCount = filteredHist.filter((h) => h.sev === 'CRITICAL').length;
           const resCount = filteredHist.filter((h) => h.res !== 'LOCKOUT').length;
           const missingAlarms: { farmId: string; farmName: string; structId: string; structName: string; serial: string; model: string }[] = [];
-          farms.forEach((f) => f.structures.forEach((st) => ensureControllers(st).forEach((c) => {
-            if (unconfiguredSerials.includes(c.serial)) {
-              missingAlarms.push({ farmId: f.id, farmName: f.name, structId: st.id, structName: st.name, serial: c.serial, model: c.model });
-            }
-          })));
+          farms
+            .filter((f) => alarmFarmId === 'ALL' || f.id === alarmFarmId)
+            .forEach((f) =>
+              f.structures.forEach((st) =>
+                ensureControllers(st).forEach((c) => {
+                  if (unconfiguredSerials.includes(c.serial)) {
+                    missingAlarms.push({ farmId: f.id, farmName: f.name, structId: st.id, structName: st.name, serial: c.serial, model: c.model });
+                  }
+                })
+              )
+            );
           const totalActive = active_alarms.length + missingAlarms.length;
           return (
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '6px' }}>
                 <div style={{ flex: '1 1 150px', minWidth: 0 }}>
                   <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Alarms & Alerts</h3>
-                  <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Active lockouts, history & unconfigured devices</div>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803D' }}>{alarmFarmObj ? alarmFarmObj.name : 'All Farms'}</div>
                 </div>
-                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: totalActive > 0 ? '#FEE2E2' : '#DCFCE7', color: totalActive > 0 ? '#DC2626' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                  {totalActive > 0 ? `${totalActive} ALERTS` : 'ALL CLEAR'}
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
+                  {getTimeFilterLabel(alarmTimeframe)}
                 </span>
-              </div>
-
-              <div style={{ display: 'flex', gap: '6px' }}>
-                {(['24H', '7D'] as const).map((tf) => (
-                  <button key={tf} onClick={() => setAlarmTimeframe(tf)} style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${alarmTimeframe === tf ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmTimeframe === tf ? '#F0FDF4' : '#FFFFFF', color: alarmTimeframe === tf ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
-                    {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
-                  </button>
-                ))}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
@@ -1949,134 +2100,175 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         )}
       </div>
 
-      {dockSideToast && (
-        <div style={{ position: 'absolute', bottom: '126px', left: '50%', transform: 'translateX(-50%)', backgroundColor: '#0F172A', color: '#34D399', border: '1px solid #334155', padding: '5px 10px', borderRadius: '999px', fontSize: '10px', fontWeight: 700, zIndex: 55, whiteSpace: 'nowrap' }}>
-          {dockSideToast}
-        </div>
-      )}
+      {showFilterModal && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
+        <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 55 }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #CBD5E1', padding: '14px', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>Filter {SCREEN_LABELS[activeScreen]}</span>
+              <button onClick={() => setShowFilterModal(false)} style={{ padding: '3px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>Close</button>
+            </div>
 
-      {showDockQuickFilter && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: '126px',
-            right: fabSide === 'right' ? '14px' : undefined,
-            left: fabSide === 'left' ? '14px' : undefined,
-            width: '215px',
-            backgroundColor: '#FFFFFF',
-            borderRadius: '12px',
-            border: '1px solid #15803D',
-            padding: '10px',
-            boxShadow: '0 8px 20px rgba(15,23,42,0.18)',
-            zIndex: 48,
-          }}
-        >
-          <div style={{ fontSize: '11px', fontWeight: 800, color: '#111827', marginBottom: '6px' }}>Quick Filter</div>
-          <div style={{ display: 'flex', gap: '4px' }}>
-            {activeScreen === 'yield'
-              ? (['Month', 'Quarter', 'Year'] as const).map((p) => (
-                  <button key={p} onClick={() => setYieldPeriod(p)} style={{ flex: 1, padding: '4px', borderRadius: '6px', border: `1px solid ${yieldPeriod === p ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldPeriod === p ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>{p}</button>
-                ))
-              : (['24H', '7D'] as const).map((tf) => {
-                  const act = activeScreen === 'trends' ? trendsTimeframe === tf : alarmTimeframe === tf;
+            <div>
+              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151', marginBottom: '4px' }}>Farm</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                {activeScreen === 'alarms' && (
+                  <button onClick={() => setAlarmFarmId('ALL')} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${alarmFarmId === 'ALL' ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmFarmId === 'ALL' ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
+                    All Farms
+                  </button>
+                )}
+                {farms.map((f, idx) => {
+                  const act = activeScreen === 'alarms' ? alarmFarmId === f.id : selectedFarm.id === f.id;
                   return (
-                    <button key={tf} onClick={() => (activeScreen === 'trends' ? setTrendsTimeframe(tf) : setAlarmTimeframe(tf))} style={{ flex: 1, padding: '4px', borderRadius: '6px', border: `1px solid ${act ? '#15803D' : '#CBD5E1'}`, backgroundColor: act ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>{tf}</button>
+                    <button
+                      key={f.id}
+                      onClick={() => {
+                        if (activeScreen === 'alarms') setAlarmFarmId(f.id);
+                        else {
+                          setSelectedFarmId(f.id);
+                          onActiveFarmIndexChange?.(idx);
+                          if (activeScreen === 'yield') setYieldCropFilter('ALL');
+                        }
+                      }}
+                      style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${act ? '#15803D' : '#CBD5E1'}`, backgroundColor: act ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {f.name.split(' ')[0]}
+                    </button>
                   );
                 })}
+              </div>
+            </div>
+
+            {activeScreen === 'yield' && (
+              <div>
+                <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151', marginBottom: '4px' }}>Product / Crop</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                  <button onClick={() => setYieldCropFilter('ALL')} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${yieldCropFilter === 'ALL' ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldCropFilter === 'ALL' ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
+                    All Crops
+                  </button>
+                  {Array.from(new Set(selectedFarm.structures.filter((s) => s.metrics.ec > 0).map((s) => s.crop))).map((c) => (
+                    <button key={c} onClick={() => setYieldCropFilter(c)} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${yieldCropFilter === c ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldCropFilter === c ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151', marginBottom: '4px' }}>Time Window</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                {STANDARD_TIME_FILTERS.map((opt) => {
+                  const act = (activeScreen === 'trends' ? trendsTimeframe : activeScreen === 'yield' ? yieldPeriod : alarmTimeframe) === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      onClick={() => {
+                        if (activeScreen === 'trends') setTrendsTimeframe(opt.id);
+                        else if (activeScreen === 'yield') setYieldPeriod(opt.id);
+                        else setAlarmTimeframe(opt.id);
+                      }}
+                      style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${act ? '#15803D' : '#CBD5E1'}`, backgroundColor: act ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button onClick={() => setShowFilterModal(false)} style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>
+              Apply Filter
+            </button>
           </div>
         </div>
       )}
 
-      {/* Grouped Floating Dock (Filter + Back + Add together · Long-press to move Left/Right) */}
-      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'yield', 'trends', 'alarms'].includes(activeScreen)) && (
+      {/* Invisible Draggable Vertical Floating Container (Max 2 Buttons · Default Bottom-Right) */}
+      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'yield_crop', 'trends', 'yield', 'alarms'].includes(activeScreen)) && (
         <div
-          onMouseDown={() => {
-            if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current);
-            dockHoldTimerRef.current = window.setTimeout(() => {
-              setFabSide((prev) => {
-                const next = prev === 'right' ? 'left' : 'right';
-                setDockSideToast(`Dock moved to ${next === 'left' ? 'Left' : 'Right'}`);
-                window.setTimeout(() => setDockSideToast(null), 1800);
-                return next;
+          onPointerDown={(e) => {
+            suppressDockClickRef.current = false;
+            dockDragRef.current = { startX: e.clientX, startY: e.clientY, startRight: dockPos.right, startBottom: dockPos.bottom, moved: false };
+          }}
+          onPointerMove={(e) => {
+            if (!dockDragRef.current) return;
+            const dx = e.clientX - dockDragRef.current.startX;
+            const dy = e.clientY - dockDragRef.current.startY;
+            if (!dockDragRef.current.moved && Math.hypot(dx, dy) > 6) {
+              dockDragRef.current.moved = true;
+              suppressDockClickRef.current = true;
+            }
+            if (dockDragRef.current.moved) {
+              const maxR = Math.max(12, currentFrame.width - 56);
+              const maxB = Math.max(70, currentFrame.height - 140);
+              setDockPos({
+                right: Math.max(10, Math.min(maxR, dockDragRef.current.startRight - dx)),
+                bottom: Math.max(66, Math.min(maxB, dockDragRef.current.startBottom - dy)),
               });
-            }, 450);
+            }
           }}
-          onMouseUp={() => { if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current); }}
-          onMouseLeave={() => { if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current); }}
-          onTouchStart={() => {
-            if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current);
-            dockHoldTimerRef.current = window.setTimeout(() => {
-              setFabSide((prev) => (prev === 'right' ? 'left' : 'right'));
-            }, 450);
-          }}
-          onTouchEnd={() => { if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current); }}
-          onContextMenu={(e) => e.preventDefault()}
+          onPointerUp={() => { dockDragRef.current = null; }}
           style={{
             position: 'absolute',
-            right: fabSide === 'right' ? '14px' : undefined,
-            left: fabSide === 'left' ? '14px' : undefined,
-            bottom: '68px',
+            right: `${dockPos.right}px`,
+            bottom: `${dockPos.bottom}px`,
             display: 'flex',
-            flexDirection: 'row',
+            flexDirection: 'column',
             alignItems: 'center',
-            gap: '6px',
-            padding: '5px 6px',
-            borderRadius: '16px',
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
-            border: '1px solid #334155',
-            boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
+            gap: '8px',
+            backgroundColor: 'transparent',
+            touchAction: 'none',
             zIndex: 45,
           }}
         >
-          <span title="Long press to move left/right" style={{ color: '#94A3B8', display: 'flex', alignItems: 'center', padding: '0 2px', cursor: 'grab' }}>
-            <GripVertical size={13} />
-          </span>
           {isDeepScreen && (
             <button
               type="button"
-              onClick={goBack}
+              onClick={() => { if (!suppressDockClickRef.current) goBack(); }}
               aria-label={`Back to ${prevScreenLabel}`}
               style={{
-                width: '38px',
-                height: '38px',
-                borderRadius: '11px',
-                backgroundColor: '#1E293B',
+                width: '42px',
+                height: '42px',
+                borderRadius: '21px',
+                backgroundColor: '#0F172A',
                 border: '1px solid #334155',
                 color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                boxShadow: '0 4px 10px rgba(15, 23, 42, 0.25)',
                 cursor: 'pointer',
               }}
             >
-              <ArrowLeft size={18} color="#34D399" />
+              <ArrowLeft size={19} color="#34D399" />
             </button>
           )}
-          {['trends', 'yield', 'alarms'].includes(activeScreen) && (
+          {!isDeepScreen && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
             <button
               type="button"
-              onClick={() => setShowDockQuickFilter((v) => !v)}
+              onClick={() => { if (!suppressDockClickRef.current) setShowFilterModal((v) => !v); }}
               aria-label="Filter view"
               style={{
-                width: '38px',
-                height: '38px',
-                borderRadius: '11px',
-                backgroundColor: showDockQuickFilter ? '#065F46' : '#1E293B',
-                border: `1px solid ${showDockQuickFilter ? '#34D399' : '#334155'}`,
+                width: '42px',
+                height: '42px',
+                borderRadius: '21px',
+                backgroundColor: showFilterModal ? '#065F46' : '#0F172A',
+                border: `1px solid ${showFilterModal ? '#34D399' : '#334155'}`,
                 color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                boxShadow: '0 4px 10px rgba(15, 23, 42, 0.25)',
                 cursor: 'pointer',
               }}
             >
-              <SlidersHorizontal size={16} color="#FFFFFF" />
+              <SlidersHorizontal size={17} color="#FFFFFF" />
             </button>
           )}
-          {['farms', 'facilities', 'controllers', 'yield'].includes(activeScreen) && (() => {
+          {['farms', 'facilities', 'controllers', 'yield_crop'].includes(activeScreen) && (() => {
             const isOpen =
               (activeScreen === 'facilities' && showAddFacForm) ||
-              (activeScreen === 'yield' && showYieldCalc);
+              (activeScreen === 'yield_crop' && showYieldCalc);
             const label =
               activeScreen === 'farms'
                 ? 'Add Farm / Place'
@@ -2087,9 +2279,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   : activeScreen === 'controllers'
                     ? 'Scan QR / Link Controller'
                     : isOpen
-                      ? 'Close Harvest Calculator'
-                      : 'Record Harvest Batch';
+                      ? 'Close Yield Form'
+                      : 'Create Yield Record';
             const handleAddClick = () => {
+              if (suppressDockClickRef.current) return;
               if (activeScreen === 'farms') {
                 navigateTo('add_farm');
               } else if (activeScreen === 'facilities') {
@@ -2100,7 +2293,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 });
               } else if (activeScreen === 'controllers') {
                 navigateTo('link_controller');
-              } else if (activeScreen === 'yield') {
+              } else if (activeScreen === 'yield_crop') {
                 setShowYieldCalc((v) => {
                   const next = !v;
                   if (next) bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2114,19 +2307,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 onClick={handleAddClick}
                 aria-label={label}
                 style={{
-                  width: '38px',
-                  height: '38px',
-                  borderRadius: '11px',
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: '21px',
                   backgroundColor: isOpen ? '#475569' : '#15803D',
                   border: `1px solid ${isOpen ? '#64748B' : '#166534'}`,
                   color: '#FFFFFF',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  boxShadow: '0 4px 10px rgba(15, 23, 42, 0.25)',
                   cursor: 'pointer',
                 }}
               >
-                {isOpen ? <X size={17} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={17} color="#FFFFFF" /> : <Plus size={18} color="#FFFFFF" />}
+                {isOpen ? <X size={18} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={18} color="#FFFFFF" /> : <Plus size={19} color="#FFFFFF" />}
               </button>
             );
           })()}
@@ -2147,7 +2341,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       }}>
         {[
           { id: 'trends', label: 'Trends', icon: <Activity size={17} />, match: ['trends'] },
-          { id: 'yield', label: 'Yield', icon: <TrendingUp size={17} />, match: ['yield'] },
+          { id: 'yield', label: 'Yield', icon: <TrendingUp size={17} />, match: ['yield', 'yield_crop'] },
           {
             id: 'farms',
             label: 'Farms',
