@@ -66,6 +66,17 @@ function isGrowStructureType(type: TileStructure['type']): boolean {
   return type === 'greenhouse' || type === 'polyhouse' || type === 'beds';
 }
 
+function parseCropList(raw?: string): string[] {
+  return Array.from(
+    new Set(
+      (raw || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
 const WebTrendChart: React.FC<{
   values: number[];
   safeMin: number;
@@ -457,6 +468,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [newFacCrop, setNewFacCrop] = useState('');
   const [editingFacId, setEditingFacId] = useState<string | null>(null);
   const [draftFacName, setDraftFacName] = useState('');
+  const [draftFacCrop, setDraftFacCrop] = useState('');
 
   // Controller QR Link & Rename
   const [qrInput, setQrInput] = useState('');
@@ -530,7 +542,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [showFilterModal, setShowFilterModal] = useState(false);
   const autoOpenConfigRef = useRef(false);
   const [showYieldCalc, setShowYieldCalc] = useState(false);
-  const [yCrop, setYCrop] = useState('Crisphead Lettuce');
   const [yKg, setYKg] = useState('1200');
   const [yArea, setYArea] = useState('40');
   const [yGradeAKg, setYGradeAKg] = useState('1140');
@@ -761,6 +772,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     e.preventDefault();
     if (newFacName.trim().length < 2) return;
     const idSuffix = Date.now().toString().slice(-4);
+    const cropsList = parseCropList(newFacCrop);
+    const cleanCrop = cropsList[0] || selectedFarm.stats.crop;
+    const allFacCrops = cropsList.length > 0 ? cropsList : [cleanCrop];
     const createdStruct: TileStructure = {
       id: `fac-${idSuffix}`,
       name: newFacName.trim(),
@@ -771,11 +785,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       hTiles: 3,
       rotation: 0,
       zone: 'New Bay',
-      crop: newFacCrop.trim() || selectedFarm.stats.crop,
+      crop: cleanCrop,
+      crops: allFacCrops,
       controller: {
         id: `ID-${idSuffix}-MY`,
         model: 'IntelliDose Hub',
         serial: `ID-${idSuffix}-MY`,
+        crop: cleanCrop,
+        crops: allFacCrops,
         firmware: 'v5.0-Rev3',
         wifiSSID: 'Autogrow_Edge_WiFi',
         rssi: -50,
@@ -811,17 +828,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         const updatedStructures = farm.structures.map((struct) => {
           if (struct.id !== selectedFacility.id) return struct;
           const ctrls = ensureControllers(struct);
-          const assignedCrop = linkCrop.trim() || struct.crop;
+          const ctrlCrops = parseCropList(linkCrop);
+          const assignedList =
+            ctrlCrops.length > 0
+              ? ctrlCrops
+              : struct.crops && struct.crops.length > 0
+                ? struct.crops
+                : struct.crop
+                  ? [struct.crop]
+                  : [];
           const nextCrops =
-            isGrowStructureType(struct.type) && assignedCrop
-              ? Array.from(new Set([...(struct.crops || [struct.crop].filter(Boolean)), assignedCrop]))
+            isGrowStructureType(struct.type) && assignedList.length > 0
+              ? Array.from(new Set([...(struct.crops || [struct.crop].filter(Boolean)), ...assignedList]))
               : struct.crops;
           const newCtrl: AttachedController = {
             id: newCtrlId,
             model: linkModel,
             serial: cleanSerial,
-            crop: assignedCrop,
-            crops: assignedCrop ? [assignedCrop] : struct.crops,
+            crop: assignedList[0] || struct.crop,
+            crops: assignedList,
             firmware: 'v5.0-Rev3',
             wifiSSID: `${linkPiId} (${linkPort})`,
             rssi: -46,
@@ -1140,7 +1165,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                         onClick={() => {
                           setActiveYieldCrop(cropName);
                           setSelectedYieldSourceKey('');
-                          setYCrop(cropName);
                           navigateTo('yield_crop');
                         }}
                         style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10.5px', fontWeight: 800, padding: '5px 10px', borderRadius: '7px', cursor: 'pointer' }}
@@ -1169,15 +1193,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             }))
           );
           const cropToken = cropName.toLowerCase().split(' ')[0];
-          const defaultChoice =
-            controllerChoices.find(({ fac, ctrl }) => {
-              const allC = [ctrl.crop, ...(ctrl.crops || []), fac.crop, ...(fac.crops || [])]
-                .filter(Boolean)
-                .map((x) => String(x).toLowerCase());
-              return allC.some((c) => c === cropName.toLowerCase() || (cropToken.length >= 3 && c.includes(cropToken)));
-            }) || controllerChoices[0];
+          const matchingChoices = controllerChoices.filter(({ fac, ctrl }) => {
+            const allC = [ctrl.crop, ...(ctrl.crops || []), fac.crop, ...(fac.crops || [])]
+              .filter(Boolean)
+              .map((x) => String(x).toLowerCase());
+            return allC.some((c) => c === cropName.toLowerCase() || (cropToken.length >= 3 && c.includes(cropToken)));
+          });
+          const scopedChoices = matchingChoices.length > 0 ? matchingChoices : controllerChoices;
+          const defaultChoice = scopedChoices[0];
           const activeChoice =
-            controllerChoices.find((c) => c.key === selectedYieldSourceKey) || defaultChoice;
+            scopedChoices.find((c) => c.key === selectedYieldSourceKey) || defaultChoice;
           const selectedFac = activeChoice?.fac || facilityPool[0];
           const selectedCtrl = activeChoice?.ctrl;
           const envSnapshot = selectedFac
@@ -1281,7 +1306,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>Create Yield Record</div>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Linked Controller & Grow Room</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                    {controllerChoices.slice(0, 6).map(({ key, fac, ctrl }) => {
+                    {scopedChoices.slice(0, 6).map(({ key, fac, ctrl }) => {
                       const active = activeChoice?.key === key;
                       return (
                         <button
@@ -1289,9 +1314,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                           type="button"
                           onClick={() => {
                             setSelectedYieldSourceKey(key);
-                            const allC = Array.from(new Set([ctrl.crop, ...(ctrl.crops || []), ...(fac.crops || []), fac.crop].filter((x): x is string => Boolean(x))));
-                            const matchC = allC.find((c) => c.toLowerCase() === cropName.toLowerCase() || (cropToken.length >= 3 && c.toLowerCase().includes(cropToken)));
-                            setYCrop(matchC || ctrl.crop || fac.crop || cropName);
                           }}
                           style={{
                             padding: '4px 7px',
@@ -1317,7 +1339,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       <div style={{ fontFamily: 'monospace', color: '#334155', marginTop: '2px' }}>{envSnapshot}</div>
                     </div>
                   )}
-                  <input type="text" placeholder="Crop Name" value={yCrop} onChange={(e) => setYCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                     <input type="number" placeholder="Total kg" value={yKg} onChange={(e) => setYKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                     <input type="number" placeholder="Area m²" value={yArea} onChange={(e) => setYArea(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
@@ -1331,13 +1352,13 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       const kg = parseFloat(yKg) || 0;
                       const area = Math.max(1, parseFloat(yArea) || 1);
                       const gKg = parseFloat(yGradeAKg) || kg;
-                      if (kg <= 0 || !yCrop.trim()) return;
+                      if (kg <= 0) return;
                       setYieldBatches((prev) => [{
                         id: `b-${Date.now()}`,
                         batchCode: `2026-B0${prev.length + 1}`,
                         farmId: selectedFarm.id,
                         date: daysAgoIso(0),
-                        crop: yCrop.trim(),
+                        crop: cropName,
                         facilityName: selectedFac?.name,
                         controllerSerial: selectedCtrl?.serial,
                         envSummary: envSnapshot,
@@ -1544,13 +1565,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             {showAddFacForm && (
               <form onSubmit={handleCreateFacility} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <input type="text" placeholder="Facility Name (e.g. Venlo Bay 03)" value={newFacName} onChange={(e) => setNewFacName(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                <input type="text" placeholder="Crop / Usage" value={newFacCrop} onChange={(e) => setNewFacCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+                <input type="text" placeholder="Crop(s) (comma-separated for multiple)" value={newFacCrop} onChange={(e) => setNewFacCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                 <button type="submit" style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Save Facility</button>
               </form>
             )}
 
             {selectedFarm.structures.map((struct) => {
               const ctrls = ensureControllers(struct);
+              const gwCountFac = Math.max(
+                1,
+                new Set(ctrls.map((c) => (/^(IL-PI-\d+)/.exec(c.wifiSSID)?.[1]) || 'IL-PI-01')).size
+              );
+              const facCropsLabel = struct.crops && struct.crops.length > 0 ? struct.crops.join(', ') : struct.crop;
               const facAttnCount = ctrls.filter(
                 (c) => c.status === 'ATTENTION' || unconfiguredSerials.includes(c.serial)
               ).length;
@@ -1574,13 +1600,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                         <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
                       </div>
                     </div>
-                    <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>{getStructureTypeLabel(struct.type)} · {struct.crop}</div>
+                    <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>{getStructureTypeLabel(struct.type)} · {facCropsLabel}</div>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
                     <button
                       onClick={() => {
                         setEditingFacId(isEd ? null : struct.id);
                         setDraftFacName(struct.name);
+                        setDraftFacCrop(facCropsLabel);
                       }}
                       style={{ padding: '2px 7px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
                     >
@@ -1595,20 +1622,34 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       }}
                       style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px', cursor: 'pointer' }}
                     >
-                      {ctrls.length} Ctrl ›
+                      {gwCountFac} IntelliLink · {ctrls.length} Ctrl ›
                     </button>
                   </div>
                   {isEd && (
                     <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       <input type="text" value={draftFacName} onChange={(e) => setDraftFacName(e.target.value)} style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
+                      <input type="text" value={draftFacCrop} placeholder="Crop(s) (comma-separated)" onChange={(e) => setDraftFacCrop(e.target.value)} style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
                       <div style={{ display: 'flex', gap: '6px' }}>
                         <button
                           onClick={() => {
                             if (draftFacName.trim().length < 2) return;
+                            const cropsList = parseCropList(draftFacCrop);
                             setFarms((prev) =>
                               prev.map((f) =>
                                 f.id === selectedFarm.id
-                                  ? { ...f, structures: f.structures.map((st) => (st.id === struct.id ? { ...st, name: draftFacName.trim() } : st)) }
+                                  ? {
+                                      ...f,
+                                      structures: f.structures.map((st) =>
+                                        st.id === struct.id
+                                          ? {
+                                              ...st,
+                                              name: draftFacName.trim(),
+                                              crop: cropsList[0] || st.crop,
+                                              crops: cropsList.length > 0 ? cropsList : st.crops,
+                                            }
+                                          : st
+                                      ),
+                                    }
                                   : f
                               )
                             );
@@ -1687,11 +1728,15 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{isAttn ? 'ATTENTION' : ctrl.status}</span>
                     </div>
                     <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '4px', wordBreak: 'break-word' }}>Serial: {ctrl.serial} · IntelliLink Port Bridged</div>
-                    {isGrowStructureType(selectedFacility.type) && (ctrl.crop || selectedFacility.crop) && (
-                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#15803D', marginBottom: '4px' }}>
-                        Crop: {ctrl.crop || selectedFacility.crop} · EC {selectedFacility.metrics.ec.toFixed(2)} · pH {selectedFacility.metrics.ph.toFixed(2)}
-                      </div>
-                    )}
+                    {isGrowStructureType(selectedFacility.type) && (() => {
+                      const cList = ctrl.crops && ctrl.crops.length > 0 ? ctrl.crops : [ctrl.crop || selectedFacility.crop].filter(Boolean);
+                      if (cList.length === 0) return null;
+                      return (
+                        <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#15803D', marginBottom: '4px' }}>
+                          {cList.length > 1 ? 'Crops' : 'Crop'}: {cList.join(', ')} · EC {selectedFacility.metrics.ec.toFixed(2)} · pH {selectedFacility.metrics.ph.toFixed(2)}
+                        </div>
+                      );
+                    })()}
                     {isUnconf && <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#B45309', marginBottom: '4px' }}>Alarm not set · Open Controls to set alarm thresholds</div>}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
@@ -1805,13 +1850,50 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </select>
               <input type="text" value={linkSerial} onChange={(e) => setLinkSerial(e.target.value)} placeholder="Controller Serial" style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
               {isGrowStructureType(selectedFacility.type) && (
-                <input
-                  type="text"
-                  value={linkCrop}
-                  onChange={(e) => setLinkCrop(e.target.value)}
-                  placeholder={`Assigned Crop (default: ${selectedFacility.crop})`}
-                  style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
-                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>
+                    Assigned Crop(s) (Tap to toggle 1 or many)
+                  </div>
+                  {(selectedFacility.crops && selectedFacility.crops.length > 0) && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                      {selectedFacility.crops.map((cName) => {
+                        const sel = parseCropList(linkCrop).some((x) => x.toLowerCase() === cName.toLowerCase());
+                        return (
+                          <button
+                            key={cName}
+                            type="button"
+                            onClick={() => {
+                              const parts = parseCropList(linkCrop);
+                              const next = sel
+                                ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
+                                : [...parts, cName];
+                              setLinkCrop(next.join(', '));
+                            }}
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: '6px',
+                              border: `1px solid ${sel ? '#15803D' : '#CBD5E1'}`,
+                              backgroundColor: sel ? '#F0FDF4' : '#FFFFFF',
+                              color: sel ? '#15803D' : '#374151',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {cName.split('(')[0].trim()}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    value={linkCrop}
+                    onChange={(e) => setLinkCrop(e.target.value)}
+                    placeholder={`Crop(s) (default: ${selectedFacility.crop})`}
+                    style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
+                  />
+                </div>
               )}
               <button type="submit" style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12.5px', cursor: 'pointer' }}>
                 Link Controller & Auto-Read Sensors
