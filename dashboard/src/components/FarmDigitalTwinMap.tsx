@@ -38,6 +38,8 @@ export interface AttachedController {
   id?: string;
   model: 'Autogrow EC Mini' | 'MultiGrow MGC-Pro 16-Ch' | 'IntelliDose Hub' | 'IntelliClimate Pro';
   serial: string;
+  crop?: string;
+  crops?: string[];
   firmware: string;
   wifiSSID: string;
   rssi: number;
@@ -59,6 +61,7 @@ export interface TileStructure {
   rotation: 0 | 90 | 180 | 270;
   zone: string;
   crop: string;
+  crops?: string[];
   controllers?: AttachedController[];
   controller: AttachedController;
   metrics: {
@@ -277,6 +280,7 @@ export const FARMS_DATA: FarmLocationData[] = [
         rotation: 0,
         zone: 'Zone 02 · Gutter NFT',
         crop: 'Fresh Culinary Herbs (Basil/Mint)',
+        crops: ['Fresh Culinary Herbs (Basil/Mint)', 'Sweet Basil (Genovese)'],
         controller: {
           model: 'Autogrow EC Mini',
           serial: 'EM-4402-MY',

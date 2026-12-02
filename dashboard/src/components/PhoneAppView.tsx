@@ -62,6 +62,10 @@ function formatCompactK(val: number): string {
   return String(Math.round(val));
 }
 
+function isGrowStructureType(type: TileStructure['type']): boolean {
+  return type === 'greenhouse' || type === 'polyhouse' || type === 'beds';
+}
+
 const WebTrendChart: React.FC<{
   values: number[];
   safeMin: number;
@@ -461,6 +465,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [linkSerial, setLinkSerial] = useState('ID-7104-NZ');
   const [linkPiId, setLinkPiId] = useState('IL-PI-01');
   const [linkPort, setLinkPort] = useState('USB-1');
+  const [linkCrop, setLinkCrop] = useState('');
+  const [selectedYieldSourceKey, setSelectedYieldSourceKey] = useState('');
 
   // Gateways & Trends/Logs/Tasks/Alarms History
   const [gateways] = useState(() =>
@@ -496,11 +502,24 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     d.setDate(d.getDate() - days);
     return d.toISOString().split('T')[0];
   };
-  const [yieldBatches, setYieldBatches] = useState([
-    { id: 'b-03', batchCode: '2026-B03-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(10), crop: 'Vine Tomatoes (Campari F1)', totalKg: 15300, areaSqM: 250, yieldDensity: 61.2, gradeAPercent: 95.4 },
-    { id: 'b-03b', batchCode: '2026-B02-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(24), crop: 'Vine Tomatoes (Campari F1)', totalKg: 14450, areaSqM: 250, yieldDensity: 57.8, gradeAPercent: 93.8 },
-    { id: 'b-06', batchCode: '2026-B06-PEP', farmId: 'farm-cameron-01', date: daysAgoIso(14), crop: 'Snack Peppers & Cucumbers', totalKg: 9720, areaSqM: 180, yieldDensity: 54.0, gradeAPercent: 94.6 },
-    { id: 'b-04', batchCode: '2026-B04-STR', farmId: 'farm-genting-02', date: daysAgoIso(12), crop: 'Albion Everbearing Strawberries', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
+  const [yieldBatches, setYieldBatches] = useState<Array<{
+    id: string;
+    batchCode: string;
+    farmId: string;
+    date: string;
+    crop: string;
+    facilityName?: string;
+    controllerSerial?: string;
+    envSummary?: string;
+    totalKg: number;
+    areaSqM: number;
+    yieldDensity: number;
+    gradeAPercent: number;
+  }>>([
+    { id: 'b-03', batchCode: '2026-B03-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(10), crop: 'Vine Tomatoes (Campari F1)', facilityName: 'Venlo Bay 01 · Peaked Glasshouse', controllerSerial: 'AG-8841-NZ', envSummary: 'EC 2.35 · pH 5.82 · VPD 1.15 · VWC 65%', totalKg: 15300, areaSqM: 250, yieldDensity: 61.2, gradeAPercent: 95.4 },
+    { id: 'b-03b', batchCode: '2026-B02-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(24), crop: 'Vine Tomatoes (Campari F1)', facilityName: 'Venlo Bay 01 · Peaked Glasshouse', controllerSerial: 'AG-8841-NZ', envSummary: 'EC 2.35 · pH 5.82 · VPD 1.15 · VWC 65%', totalKg: 14450, areaSqM: 250, yieldDensity: 57.8, gradeAPercent: 93.8 },
+    { id: 'b-06', batchCode: '2026-B06-PEP', farmId: 'farm-cameron-01', date: daysAgoIso(14), crop: 'Snack Peppers & Cucumbers', facilityName: 'Venlo Bay 02 · Peaked Glasshouse', controllerSerial: 'AG-8842-NZ', envSummary: 'EC 2.40 · pH 5.85 · VPD 1.18 · VWC 62%', totalKg: 9720, areaSqM: 180, yieldDensity: 54.0, gradeAPercent: 94.6 },
+    { id: 'b-04', batchCode: '2026-B04-STR', farmId: 'farm-genting-02', date: daysAgoIso(12), crop: 'Albion Everbearing Strawberries', facilityName: 'High-Tunnel Strawberry Polyhouse Bay A', controllerSerial: 'AG-9101-NZ', envSummary: 'EC 1.95 · pH 5.75 · VPD 1.05 · VWC 68%', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
   ]);
   const [expandedYieldCrops, setExpandedYieldCrops] = useState<Record<string, boolean>>({});
   const [showYieldAiRecipes, setShowYieldAiRecipes] = useState(false);
@@ -792,10 +811,17 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         const updatedStructures = farm.structures.map((struct) => {
           if (struct.id !== selectedFacility.id) return struct;
           const ctrls = ensureControllers(struct);
+          const assignedCrop = linkCrop.trim() || struct.crop;
+          const nextCrops =
+            isGrowStructureType(struct.type) && assignedCrop
+              ? Array.from(new Set([...(struct.crops || [struct.crop].filter(Boolean)), assignedCrop]))
+              : struct.crops;
           const newCtrl: AttachedController = {
             id: newCtrlId,
             model: linkModel,
             serial: cleanSerial,
+            crop: assignedCrop,
+            crops: assignedCrop ? [assignedCrop] : struct.crops,
             firmware: 'v5.0-Rev3',
             wifiSSID: `${linkPiId} (${linkPort})`,
             rssi: -46,
@@ -809,11 +835,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               { id: `${newCtrlId}-s3`, name: 'Air Temp & VPD Sensor', type: 'vpd', value: struct.metrics.vpd || 1.1, unit: 'kPa', pin: 'I2C-1', status: 'NORMAL' },
             ],
           };
-          return { ...struct, controllers: [...ctrls, newCtrl] };
+          return { ...struct, crops: nextCrops, controllers: [...ctrls, newCtrl] };
         });
         return { ...farm, structures: updatedStructures };
       })
     );
+    setLinkCrop('');
     setSelectedControllerKey(newCtrlId);
     replaceCurrentScreen('controller_detail');
   };
@@ -987,7 +1014,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= TAB 2: YIELD OVERVIEW (COLLAPSIBLE PER CROP -> OPEN CROP PAGE) ================= */}
         {activeScreen === 'yield' && (() => {
           const farmYieldBatches = yieldBatches.filter((b) => b.farmId === selectedFarm.id);
-          const cropOpts = Array.from(new Set([...selectedFarm.structures.filter((s) => s.metrics.ec > 0).map((s) => s.crop), ...farmYieldBatches.map((b) => b.crop)]));
+          const growStructures = selectedFarm.structures.filter((s) => isGrowStructureType(s.type));
+          const cropOpts = Array.from(
+            new Set([
+              ...growStructures
+                .flatMap((s) => [
+                  s.crop,
+                  ...(s.crops || []),
+                  ...ensureControllers(s).flatMap((c) => [c.crop, ...(c.crops || [])]),
+                ])
+                .filter((c): c is string => Boolean(c && c.trim())),
+              ...farmYieldBatches.map((b) => b.crop),
+            ])
+          );
           const maxDays = getTimeFilterMaxDays(yieldPeriod);
           const periodCheck = (iso: string) => {
             const d = new Date(iso);
@@ -1042,7 +1081,22 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                         <div style={{ minWidth: 0, flex: '1 1 130px' }}>
                           <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{cropName}</div>
-                          <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{items.length} records</div>
+                          <div style={{ fontSize: '10.5px', color: '#6B7280' }}>
+                            {items.length} records
+                            {(() => {
+                              const token = cropName.toLowerCase().split(' ')[0];
+                              const linkedRooms = growStructures.filter((s) => {
+                                const allC = [s.crop, ...(s.crops || []), ...ensureControllers(s).flatMap((c) => [c.crop, ...(c.crops || [])])]
+                                  .filter(Boolean)
+                                  .map((x) => String(x).toLowerCase());
+                                return allC.some((c) => c === cropName.toLowerCase() || (token.length >= 3 && c.includes(token)));
+                              });
+                              const ctrls = linkedRooms.flatMap((r) => ensureControllers(r));
+                              return ctrls.length > 0
+                                ? ` · ${ctrls.map((c) => c.serial).join(', ')} · EC ${linkedRooms[0].metrics.ec.toFixed(2)}`
+                                : '';
+                            })()}
+                          </div>
                         </div>
                         <ChevronDown
                           size={16}
@@ -1085,6 +1139,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       <button
                         onClick={() => {
                           setActiveYieldCrop(cropName);
+                          setSelectedYieldSourceKey('');
                           setYCrop(cropName);
                           navigateTo('yield_crop');
                         }}
@@ -1104,6 +1159,30 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {activeScreen === 'yield_crop' && (() => {
           const cropName = activeYieldCrop || 'Vine Tomatoes (Campari F1)';
           const maxDays = getTimeFilterMaxDays(yieldPeriod);
+          const growStructures = selectedFarm.structures.filter((s) => isGrowStructureType(s.type));
+          const facilityPool = growStructures.length > 0 ? growStructures : selectedFarm.structures;
+          const controllerChoices = facilityPool.flatMap((fac) =>
+            ensureControllers(fac).map((ctrl) => ({
+              key: `${fac.id}::${ctrl.id || ctrl.serial}`,
+              fac,
+              ctrl,
+            }))
+          );
+          const cropToken = cropName.toLowerCase().split(' ')[0];
+          const defaultChoice =
+            controllerChoices.find(({ fac, ctrl }) => {
+              const allC = [ctrl.crop, ...(ctrl.crops || []), fac.crop, ...(fac.crops || [])]
+                .filter(Boolean)
+                .map((x) => String(x).toLowerCase());
+              return allC.some((c) => c === cropName.toLowerCase() || (cropToken.length >= 3 && c.includes(cropToken)));
+            }) || controllerChoices[0];
+          const activeChoice =
+            controllerChoices.find((c) => c.key === selectedYieldSourceKey) || defaultChoice;
+          const selectedFac = activeChoice?.fac || facilityPool[0];
+          const selectedCtrl = activeChoice?.ctrl;
+          const envSnapshot = selectedFac
+            ? `EC ${selectedFac.metrics.ec.toFixed(2)} · pH ${selectedFac.metrics.ph.toFixed(2)} · VPD ${selectedFac.metrics.vpd.toFixed(2)} · VWC ${selectedFac.metrics.vwc.toFixed(0)}%`
+            : undefined;
           const cropBatches = yieldBatches.filter((b) => {
             if (b.farmId !== selectedFarm.id) return false;
             const sameCrop = b.crop.toLowerCase() === cropName.toLowerCase() || b.crop.toLowerCase().includes(cropName.toLowerCase().split(' ')[0]);
@@ -1200,6 +1279,44 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               {showYieldCalc ? (
                 <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>Create Yield Record</div>
+                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Linked Controller & Grow Room</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                    {controllerChoices.slice(0, 6).map(({ key, fac, ctrl }) => {
+                      const active = activeChoice?.key === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => {
+                            setSelectedYieldSourceKey(key);
+                            const allC = Array.from(new Set([ctrl.crop, ...(ctrl.crops || []), ...(fac.crops || []), fac.crop].filter((x): x is string => Boolean(x))));
+                            const matchC = allC.find((c) => c.toLowerCase() === cropName.toLowerCase() || (cropToken.length >= 3 && c.toLowerCase().includes(cropToken)));
+                            setYCrop(matchC || ctrl.crop || fac.crop || cropName);
+                          }}
+                          style={{
+                            padding: '4px 7px',
+                            borderRadius: '6px',
+                            border: `1px solid ${active ? '#15803D' : '#CBD5E1'}`,
+                            backgroundColor: active ? '#F0FDF4' : '#F8FAFC',
+                            color: active ? '#15803D' : '#334155',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {fac.name.split('·')[0].trim()} · {ctrl.serial}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedFac && (
+                    <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '10.5px' }}>
+                      <div style={{ fontWeight: 800, color: '#15803D' }}>
+                        Auto-Filled Environment {selectedCtrl ? `· ${selectedCtrl.model} (${selectedCtrl.serial})` : ''}
+                      </div>
+                      <div style={{ fontFamily: 'monospace', color: '#334155', marginTop: '2px' }}>{envSnapshot}</div>
+                    </div>
+                  )}
                   <input type="text" placeholder="Crop Name" value={yCrop} onChange={(e) => setYCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                     <input type="number" placeholder="Total kg" value={yKg} onChange={(e) => setYKg(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
@@ -1221,6 +1338,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                         farmId: selectedFarm.id,
                         date: daysAgoIso(0),
                         crop: yCrop.trim(),
+                        facilityName: selectedFac?.name,
+                        controllerSerial: selectedCtrl?.serial,
+                        envSummary: envSnapshot,
                         totalKg: kg,
                         areaSqM: area,
                         yieldDensity: Number((kg / area).toFixed(1)),
@@ -1248,6 +1368,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     <span style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>{item.batchCode} · {item.date}</span>
                     <button onClick={() => setYieldBatches((prev) => prev.filter((b) => b.id !== item.id))} style={{ background: 'none', border: 'none', color: '#DC2626', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>Delete</button>
                   </div>
+                  {(item.controllerSerial || item.envSummary) && (
+                    <div style={{ fontSize: '10px', fontFamily: 'monospace', color: '#15803D', marginBottom: '2px' }}>
+                      {item.controllerSerial ? `${item.controllerSerial} · ` : ''}{item.envSummary || ''}
+                    </div>
+                  )}
                   <div style={{ fontSize: '11.5px', color: '#4B5563' }}>{item.totalKg} kg ({item.areaSqM} m²) · {item.yieldDensity} kg/m² · <strong style={{ color: '#15803D' }}>{item.gradeAPercent}% Gr A</strong></div>
                 </div>
               ))}
@@ -1562,6 +1687,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{isAttn ? 'ATTENTION' : ctrl.status}</span>
                     </div>
                     <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '4px', wordBreak: 'break-word' }}>Serial: {ctrl.serial} · IntelliLink Port Bridged</div>
+                    {isGrowStructureType(selectedFacility.type) && (ctrl.crop || selectedFacility.crop) && (
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#15803D', marginBottom: '4px' }}>
+                        Crop: {ctrl.crop || selectedFacility.crop} · EC {selectedFacility.metrics.ec.toFixed(2)} · pH {selectedFacility.metrics.ph.toFixed(2)}
+                      </div>
+                    )}
                     {isUnconf && <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#B45309', marginBottom: '4px' }}>Alarm not set · Open Controls to set alarm thresholds</div>}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
@@ -1674,6 +1804,15 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 {CONTROLLER_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
               <input type="text" value={linkSerial} onChange={(e) => setLinkSerial(e.target.value)} placeholder="Controller Serial" style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+              {isGrowStructureType(selectedFacility.type) && (
+                <input
+                  type="text"
+                  value={linkCrop}
+                  onChange={(e) => setLinkCrop(e.target.value)}
+                  placeholder={`Assigned Crop (default: ${selectedFacility.crop})`}
+                  style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
+                />
+              )}
               <button type="submit" style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12.5px', cursor: 'pointer' }}>
                 Link Controller & Auto-Read Sensors
               </button>
@@ -2220,7 +2359,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <button onClick={() => setYieldCropFilter('ALL')} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${yieldCropFilter === 'ALL' ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldCropFilter === 'ALL' ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
                     All Crops
                   </button>
-                  {Array.from(new Set(selectedFarm.structures.filter((s) => s.metrics.ec > 0).map((s) => s.crop))).map((c) => (
+                  {Array.from(
+                    new Set([
+                      ...selectedFarm.structures
+                        .filter((s) => isGrowStructureType(s.type))
+                        .flatMap((s) => [
+                          s.crop,
+                          ...(s.crops || []),
+                          ...ensureControllers(s).flatMap((c) => [c.crop, ...(c.crops || [])]),
+                        ])
+                        .filter((c): c is string => Boolean(c && c.trim())),
+                      ...yieldBatches.filter((b) => b.farmId === selectedFarm.id).map((b) => b.crop),
+                    ])
+                  ).map((c) => (
                     <button key={c} onClick={() => setYieldCropFilter(c)} style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${yieldCropFilter === c ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldCropFilter === c ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
                       {c}
                     </button>
@@ -2274,8 +2425,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               suppressDockClickRef.current = true;
             }
             if (dockDragRef.current.moved) {
-              const maxR = Math.max(12, currentFrame.width - 74);
-              const maxB = Math.max(70, currentFrame.height - 170);
+              const maxR = Math.max(12, currentFrame.width - 66);
+              const maxB = Math.max(70, currentFrame.height - 150);
               setDockPos({
                 right: Math.max(10, Math.min(maxR, dockDragRef.current.startRight - dx)),
                 bottom: Math.max(66, Math.min(maxB, dockDragRef.current.startBottom - dy)),
@@ -2302,9 +2453,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               onClick={() => { if (!suppressDockClickRef.current) goBack(); }}
               aria-label={`Back to ${prevScreenLabel}`}
               style={{
-                width: '60px',
-                height: '60px',
-                borderRadius: '30px',
+                width: '52px',
+                height: '52px',
+                borderRadius: '26px',
                 backgroundColor: '#0F172A',
                 border: '1px solid #334155',
                 color: '#FFFFFF',
@@ -2315,7 +2466,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 cursor: 'pointer',
               }}
             >
-              <ArrowLeft size={26} color="#34D399" />
+              <ArrowLeft size={22} color="#34D399" />
             </button>
           )}
           {!isDeepScreen && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
@@ -2324,9 +2475,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               onClick={() => { if (!suppressDockClickRef.current) setShowFilterModal((v) => !v); }}
               aria-label="Filter view"
               style={{
-                width: '60px',
-                height: '60px',
-                borderRadius: '30px',
+                width: '52px',
+                height: '52px',
+                borderRadius: '26px',
                 backgroundColor: showFilterModal ? '#065F46' : '#0F172A',
                 border: `1px solid ${showFilterModal ? '#34D399' : '#334155'}`,
                 color: '#FFFFFF',
@@ -2337,7 +2488,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 cursor: 'pointer',
               }}
             >
-              <SlidersHorizontal size={24} color="#FFFFFF" />
+              <SlidersHorizontal size={21} color="#FFFFFF" />
             </button>
           )}
           {['farms', 'facilities', 'controllers', 'yield_crop'].includes(activeScreen) && (() => {
@@ -2382,9 +2533,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 onClick={handleAddClick}
                 aria-label={label}
                 style={{
-                  width: '60px',
-                  height: '60px',
-                  borderRadius: '30px',
+                  width: '52px',
+                  height: '52px',
+                  borderRadius: '26px',
                   backgroundColor: isOpen ? '#475569' : '#15803D',
                   border: `1px solid ${isOpen ? '#64748B' : '#166534'}`,
                   color: '#FFFFFF',
@@ -2395,7 +2546,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   cursor: 'pointer',
                 }}
               >
-                {isOpen ? <X size={26} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={25} color="#FFFFFF" /> : <Plus size={27} color="#FFFFFF" />}
+                {isOpen ? <X size={22} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={21} color="#FFFFFF" /> : <Plus size={23} color="#FFFFFF" />}
               </button>
             );
           })()}
