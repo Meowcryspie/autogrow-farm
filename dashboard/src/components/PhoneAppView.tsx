@@ -24,10 +24,10 @@ import {
   RefreshCw,
   Sparkles,
   X,
+  SlidersHorizontal,
+  GripVertical,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
-import { FarmOneDrawing } from './graphics/FarmOneDrawing';
-import { FarmTwoDrawing } from './graphics/FarmTwoDrawing';
 import { EcGauge } from './graphics/EcGauge';
 import {
   AttachedController,
@@ -38,6 +38,156 @@ import {
   getStructureTypeLabel,
   TileStructure,
 } from './FarmDigitalTwinMap';
+
+const WebTrendChart: React.FC<{
+  values: number[];
+  safeMin: number;
+  safeMax: number;
+  color: string;
+  labels: string[];
+  decimals?: number;
+  unit?: string;
+  showAllDots?: boolean;
+}> = ({ values, safeMin, safeMax, color, labels, decimals = 2, unit = '', showAllDots = false }) => {
+  const w = 296;
+  const h = 114;
+  const padL = 34;
+  const padR = 12;
+  const padT = 16;
+  const padB = 18;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const all = [...values, safeMin, safeMax];
+  const rMin = Math.min(...all);
+  const rMax = Math.max(...all);
+  const span = Math.max(0.2, rMax - rMin);
+  const yMin = rMin - span * 0.2;
+  const yMax = rMax + span * 0.2;
+  const toY = (v: number) => padT + plotH - ((v - yMin) / Math.max(0.01, yMax - yMin)) * plotH;
+  const toX = (i: number) => padL + (values.length <= 1 ? plotW / 2 : (i / (values.length - 1)) * plotW);
+  const bandTop = toY(safeMax);
+  const bandBot = toY(safeMin);
+  const pts = values.map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 'auto', display: 'block', marginTop: '4px' }}>
+      <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#CBD5E1" strokeWidth="0.8" />
+      <line x1={padL} y1={padT + plotH} x2={w - padR} y2={padT + plotH} stroke="#CBD5E1" strokeWidth="0.8" />
+      <text x={padL - 4} y={padT + 4} fontSize="8" fontWeight="700" fill="#64748B" textAnchor="end">{yMax.toFixed(decimals)}</text>
+      <text x={padL - 4} y={padT + plotH} fontSize="8" fontWeight="700" fill="#64748B" textAnchor="end">{yMin.toFixed(decimals)}</text>
+      <rect x={padL} y={bandTop} width={plotW} height={Math.max(4, bandBot - bandTop)} rx="3" fill={color} opacity="0.14" />
+      <line x1={padL} y1={bandTop} x2={w - padR} y2={bandTop} stroke={color} strokeWidth="0.9" strokeDasharray="3 3" opacity="0.65" />
+      <line x1={padL} y1={bandBot} x2={w - padR} y2={bandBot} stroke={color} strokeWidth="0.9" strokeDasharray="3 3" opacity="0.65" />
+      <text x={w - padR} y={Math.max(9, bandTop - 2)} fontSize="7.5" fontWeight="800" fill={color} textAnchor="end">Max {safeMax.toFixed(decimals)}{unit ? ` ${unit}` : ''}</text>
+      <text x={w - padR} y={Math.min(padT + plotH - 2, bandBot + 8)} fontSize="7.5" fontWeight="800" fill={color} textAnchor="end">Min {safeMin.toFixed(decimals)}{unit ? ` ${unit}` : ''}</text>
+      <polyline fill="none" stroke={color} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" points={pts} />
+      {values.map((v, i) => {
+        const cx = toX(i);
+        const cy = toY(v);
+        const isOut = v < safeMin - 0.001 || v > safeMax + 0.001;
+        const isLast = i === values.length - 1;
+        const showLbl = showAllDots || values.length <= 5 || isOut || isLast;
+        const lblY = (i % 2 === 0 ? cy > padT + 12 : cy > padT + plotH - 16) ? Math.max(9, cy - 6) : Math.min(padT + plotH - 2, cy + 10);
+        return (
+          <g key={i}>
+            {isOut && <circle cx={cx} cy={cy} r={5.5} fill="#FEE2E2" />}
+            <circle cx={cx} cy={cy} r={isOut || isLast ? 3.5 : 2.8} fill={isOut ? '#DC2626' : color} stroke="#FFFFFF" strokeWidth="1" />
+            {showLbl && (
+              <text x={i === values.length - 1 ? Math.min(w - padR - 2, cx) : i === 0 ? Math.max(padL + 2, cx) : cx} y={lblY} fontSize="8" fontWeight="800" fill={isOut ? '#DC2626' : '#0F172A'} textAnchor={i === values.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'}>
+                {v.toFixed(decimals)}
+              </text>
+            )}
+          </g>
+        );
+      })}
+      {labels.map((lbl, i) => (
+        <text key={i} x={padL + (labels.length <= 1 ? plotW / 2 : (i / (labels.length - 1)) * plotW)} y={h - 4} fontSize="8" fontWeight="700" fill="#64748B" textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}>
+          {lbl}
+        </text>
+      ))}
+    </svg>
+  );
+};
+
+const WebFarmDesignLogo: React.FC<{ structures: TileStructure[]; unconfiguredSerials: Set<string> }> = ({
+  structures,
+  unconfiguredSerials,
+}) => {
+  const w = 320;
+  const h = 126;
+  const items = structures.map((s, idx) => ({
+    id: s.id,
+    type: s.type,
+    x: s.tileX ?? (idx % 3) * 5 + 1,
+    y: s.tileY ?? Math.floor(idx / 3) * 4 + 1,
+    wt: s.wTiles ?? 4,
+    ht: s.hTiles ?? 3,
+    attn: ensureControllers(s).some((c) => c.status === 'ATTENTION' || unconfiguredSerials.has(c.serial)),
+  }));
+  const minX = items.length > 0 ? Math.min(...items.map((n) => n.x)) : 0;
+  const minY = items.length > 0 ? Math.min(...items.map((n) => n.y)) : 0;
+  const maxX = items.length > 0 ? Math.max(...items.map((n) => n.x + n.wt)) : 12;
+  const maxY = items.length > 0 ? Math.max(...items.map((n) => n.y + n.ht)) : 8;
+  const spanX = Math.max(4, maxX - minX);
+  const spanY = Math.max(4, maxY - minY);
+  const scale = Math.min((w - 32) / spanX, (h - 24) / spanY);
+  const ox = (w - spanX * scale) / 2;
+  const oy = (h - spanY * scale) / 2;
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: '100%', display: 'block' }} preserveAspectRatio="xMidYMid meet">
+      <rect x="0" y="0" width={w} height={h} fill="#0F172A" />
+      {[0.25, 0.5, 0.75].map((r) => (
+        <line key={`gx-${r}`} x1={w * r} y1="0" x2={w * r} y2={h} stroke="#1E293B" strokeWidth="0.8" />
+      ))}
+      {[0.33, 0.66].map((r) => (
+        <line key={`gy-${r}`} x1="0" y1={h * r} x2={w} y2={h * r} stroke="#1E293B" strokeWidth="0.8" />
+      ))}
+      {items.map((it) => {
+        const rx = ox + (it.x - minX) * scale;
+        const ry = oy + (it.y - minY) * scale;
+        const rw = Math.max(12, it.wt * scale - 2);
+        const rh = Math.max(10, it.ht * scale - 2);
+        const stroke = it.attn ? '#F59E0B' : '#34D399';
+        if (it.type === 'silos' || it.type === 'water_tank') {
+          const rTank = Math.min(rw / 4.4, rh / 2.3);
+          return (
+            <g key={it.id}>
+              <rect x={rx} y={ry} width={rw} height={rh} rx="4" fill="#1E293B" stroke={it.attn ? '#F59E0B' : '#38BDF8'} strokeWidth="1.1" />
+              <circle cx={rx + rw * 0.33} cy={ry + rh / 2} r={rTank} fill="#0EA5E9" stroke="#BAE6FD" strokeWidth="0.9" />
+              <circle cx={rx + rw * 0.68} cy={ry + rh / 2} r={rTank} fill="#0284C7" stroke="#BAE6FD" strokeWidth="0.9" />
+            </g>
+          );
+        }
+        if (it.type === 'beds') {
+          return (
+            <g key={it.id}>
+              <rect x={rx} y={ry} width={rw} height={rh} rx="3" fill="#143322" stroke={it.attn ? '#F59E0B' : '#4ADE80'} strokeWidth="1.1" />
+              {[0.3, 0.5, 0.7].map((f) => <line key={f} x1={rx + 3} y1={ry + rh * f} x2={rx + rw - 3} y2={ry + rh * f} stroke="#4ADE80" strokeWidth="1.2" />)}
+            </g>
+          );
+        }
+        if (it.type === 'headhouse') {
+          return <rect key={it.id} x={rx} y={ry} width={rw} height={rh} rx="3" fill="#334155" stroke={it.attn ? '#F59E0B' : '#94A3B8'} strokeWidth="1.1" />;
+        }
+        if (it.type === 'polyhouse') {
+          return (
+            <g key={it.id}>
+              <rect x={rx} y={ry} width={rw} height={rh} rx="6" fill="#164E63" stroke={it.attn ? '#F59E0B' : '#38BDF8'} strokeWidth="1.1" />
+              {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={rx + rw * f} y1={ry + 2} x2={rx + rw * f} y2={ry + rh - 2} stroke="#7DD3FC" strokeWidth="0.8" />)}
+            </g>
+          );
+        }
+        return (
+          <g key={it.id}>
+            <rect x={rx} y={ry} width={rw} height={rh} rx="3" fill="#14532D" stroke={stroke} strokeWidth="1.1" />
+            <line x1={rx + 2} y1={ry + rh * 0.5} x2={rx + rw - 2} y2={ry + rh * 0.5} stroke="#A7F3D0" strokeWidth="1.1" />
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
 
 interface PhoneAppViewProps {
   farms?: FarmLocationData[];
@@ -184,6 +334,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   useEffect(() => {
     setShowAddFacForm(false);
     setShowYieldCalc(false);
+    setShowDockQuickFilter(false);
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
 
@@ -241,10 +392,24 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   ];
 
   // Yield Calculator & Harvest Batches CRUD
+  const daysAgoIso = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    return d.toISOString().split('T')[0];
+  };
   const [yieldBatches, setYieldBatches] = useState([
-    { id: 'b-03', batchCode: '2026-B03-TOM', crop: 'Vine Tomatoes (Campari F1)', totalKg: 15300, areaSqM: 250, yieldDensity: 61.2, gradeAPercent: 95.4 },
-    { id: 'b-04', batchCode: '2026-B04-STR', crop: 'Albion Everbearing Strawberries', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
+    { id: 'b-03', batchCode: '2026-B03-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(10), crop: 'Vine Tomatoes (Campari F1)', totalKg: 15300, areaSqM: 250, yieldDensity: 61.2, gradeAPercent: 95.4 },
+    { id: 'b-03b', batchCode: '2026-B02-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(24), crop: 'Vine Tomatoes (Campari F1)', totalKg: 14450, areaSqM: 250, yieldDensity: 57.8, gradeAPercent: 93.8 },
+    { id: 'b-06', batchCode: '2026-B06-PEP', farmId: 'farm-cameron-01', date: daysAgoIso(14), crop: 'Snack Peppers & Cucumbers', totalKg: 9720, areaSqM: 180, yieldDensity: 54.0, gradeAPercent: 94.6 },
+    { id: 'b-04', batchCode: '2026-B04-STR', farmId: 'farm-genting-02', date: daysAgoIso(12), crop: 'Albion Everbearing Strawberries', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
   ]);
+  const [collapsedYieldGraphs, setCollapsedYieldGraphs] = useState<Record<string, boolean>>({});
+  const [unconfiguredSerials, setUnconfiguredSerials] = useState<string[]>(['AG-8842-NZ']);
+  const [fabSide, setFabSide] = useState<'right' | 'left'>('right');
+  const [showDockQuickFilter, setShowDockQuickFilter] = useState(false);
+  const [dockSideToast, setDockSideToast] = useState<string | null>(null);
+  const dockHoldTimerRef = useRef<number | null>(null);
+  const autoOpenConfigRef = useRef(false);
   const [showYieldCalc, setShowYieldCalc] = useState(false);
   const [yCrop, setYCrop] = useState('Crisphead Lettuce');
   const [yKg, setYKg] = useState('1200');
@@ -302,7 +467,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     if (selectedFacility && selectedFacility.metrics.targetEc > 0) {
       setTargetEC(selectedFacility.metrics.targetEc);
     }
-    setShowConfigWiring(false);
+    setShowConfigWiring(autoOpenConfigRef.current);
+    autoOpenConfigRef.current = false;
   }, [selectedFacility?.id, selectedController?.serial]);
 
   const stagePresets = [
@@ -669,32 +835,30 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             </select>
 
             {[
-              { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', pts: trendsTimeframe === '24H' ? '0,30 45,26 90,22 135,16 180,19 225,24 270,18' : '0,34 45,28 90,18 135,14 180,22 225,19 270,16' },
-              { title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', pts: trendsTimeframe === '24H' ? '0,24 45,21 90,18 135,15 180,19 225,22 270,20' : '0,28 45,24 90,14 135,18 180,24 225,19 270,20' },
-              { title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', pts: trendsTimeframe === '24H' ? '0,28 45,22 90,14 135,12 180,18 225,22 270,19' : '0,25 45,19 90,13 135,21 180,16 225,18 270,17' },
+              { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
+              { title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', vals: trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
+              { title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', vals: trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
             ].map((ch) => (
-              <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px', overflow: 'hidden' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                   <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{ch.title}</span>
                   <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
                 </div>
-                <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '4px' }}>{ch.band}</div>
-                <svg viewBox="0 0 270 42" style={{ width: '100%', height: '42px' }}>
-                  <rect x="0" y="10" width="270" height="20" rx="4" fill={ch.color} opacity="0.12" />
-                  <polyline fill="none" stroke={ch.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" points={ch.pts} />
-                </svg>
+                <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '2px' }}>{ch.band}</div>
+                <WebTrendChart values={ch.vals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={trendsTimeframe === '24H' ? ['00:00', '08:00', '16:00', 'Now'] : ['7d', '5d', '2d', 'Today']} />
               </div>
             ))}
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Activity size={14} color="#15803D" /> IntelliLink Connection Schematic
+                <Activity size={14} color="#15803D" /> IntelliLink Port Connections
               </div>
-              {gateways.map((gw) => {
-                const farmObj = farms.find((f) => f.id === gw.farmId);
+              <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Attached devices by USB/Inline port (IP hidden inside Config)</div>
+              {gateways.filter((g) => g.farmId === selectedFarm.id || gateways.length <= 1).map((gw) => {
+                const farmObj = farms.find((f) => f.id === gw.farmId) || selectedFarm;
                 return (
                   <div key={gw.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', fontSize: '11px' }}>
-                    <div style={{ fontWeight: 800, color: '#111827' }}>Cloud ──TLS──▶ {gw.id} ({farmObj?.name.split(' ')[0]})</div>
+                    <div style={{ fontWeight: 800, color: '#111827' }}>{gw.name} ({gw.id})</div>
                     <div
                       onClick={() => {
                         if (farmObj?.structures[0]) {
@@ -705,7 +869,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       }}
                       style={{ color: '#15803D', fontWeight: 700, marginTop: '3px', paddingLeft: '8px', borderLeft: '2px solid #15803D', cursor: 'pointer' }}
                     >
-                      └─ USB-1/2 ──▶ Controllers Active · Inspect ›
+                      └─ USB-1/2 ──▶ {farmObj.structures[0]?.controller.serial || 'Active'} ({farmObj.structures[0]?.name.split('·')[0].trim()}) · Inspect ›
                     </div>
                   </div>
                 );
@@ -714,8 +878,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= TAB 2: YIELD CALCULATOR & LOG CRUD ================= */}
-        {activeScreen === 'yield' && (
+        {/* ================= TAB 2: YIELD CALCULATOR & LOG CRUD (GROUPED BY CROP) ================= */}
+        {activeScreen === 'yield' && (() => {
+          const farmYieldBatches = yieldBatches.filter((b) => b.farmId === selectedFarm.id);
+          const cropOpts = Array.from(new Set([...selectedFarm.structures.filter((s) => s.metrics.ec > 0).map((s) => s.crop), ...farmYieldBatches.map((b) => b.crop)]));
+          const periodCheck = (iso: string) => {
+            const d = new Date(iso);
+            if (Number.isNaN(d.getTime())) return true;
+            const age = Math.max(0, (Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+            if (yieldPeriod === 'Month') return age <= 35;
+            if (yieldPeriod === 'Quarter') return age <= 95;
+            return age <= 370;
+          };
+          const periodBatches = farmYieldBatches.filter((b) => periodCheck(b.date));
+          const cropListRaw = yieldCropFilter === 'ALL'
+            ? Array.from(new Set([...periodBatches.map((b) => b.crop), ...farmYieldBatches.map((b) => b.crop)]))
+            : [yieldCropFilter];
+          const cropList = cropListRaw.length > 0 ? cropListRaw : cropOpts.slice(0, 1);
+
+          return (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Farm Yield & Calculator</h3>
 
@@ -726,7 +907,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 </select>
                 <select value={yieldCropFilter} onChange={(e) => setYieldCropFilter(e.target.value)} style={{ width: '100%', minWidth: 0, padding: '7px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontWeight: 700, textOverflow: 'ellipsis' }}>
                   <option value="ALL">All Crops</option>
-                  {Array.from(new Set(selectedFarm.structures.map((s) => s.crop))).map((c) => <option key={c} value={c}>{c}</option>)}
+                  {cropOpts.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
               <div style={{ display: 'flex', gap: '6px' }}>
@@ -734,17 +915,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <button key={p} onClick={() => setYieldPeriod(p)} style={{ flex: 1, padding: '5px', borderRadius: '7px', border: `1px solid ${yieldPeriod === p ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldPeriod === p ? '#F0FDF4' : '#FFFFFF', color: yieldPeriod === p ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>{p}</button>
                 ))}
               </div>
-            </div>
-
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 800 }}>
-                <span>Yield Output Trend ({yieldPeriod})</span>
-                <span style={{ color: '#15803D' }}>51.6 kg/m²</span>
-              </div>
-              <svg viewBox="0 0 270 38" style={{ width: '100%', height: '38px', marginTop: '4px' }}>
-                <rect x="0" y="8" width="270" height="20" rx="4" fill="#15803D" opacity="0.12" />
-                <polyline fill="none" stroke="#15803D" strokeWidth="2.2" points={yieldPeriod === 'Month' ? '0,28 65,24 135,19 205,15 270,12' : yieldPeriod === 'Quarter' ? '0,30 90,22 180,16 270,12' : '0,32 135,20 270,12'} />
-              </svg>
             </div>
 
             {showYieldCalc && (
@@ -767,6 +937,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     setYieldBatches((prev) => [{
                       id: `b-${Date.now()}`,
                       batchCode: `2026-B0${prev.length + 1}`,
+                      farmId: selectedFarm.id,
+                      date: daysAgoIso(0),
                       crop: yCrop.trim(),
                       totalKg: kg,
                       areaSqM: area,
@@ -782,20 +954,70 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             )}
 
-            {yieldBatches.map((item) => (
-              <div key={item.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                  <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{item.crop}</span>
-                  <button
-                    onClick={() => setYieldBatches((prev) => prev.filter((b) => b.id !== item.id))}
-                    style={{ background: 'none', border: 'none', color: '#DC2626', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    Delete
-                  </button>
+            {cropList.map((cropName) => {
+              const items = periodBatches.filter((b) => b.crop.toLowerCase() === cropName.toLowerCase());
+              const totalKgCrop = items.reduce((s, x) => s + x.totalKg, 0);
+              const meanDens = items.length > 0 ? items.reduce((s, x) => s + x.yieldDensity, 0) / items.length : 38.0;
+              const meanGradeA = items.length > 0 ? (items.reduce((s, x) => s + x.gradeAPercent, 0) / items.length).toFixed(1) : '0.0';
+              const isCollapsed = Boolean(collapsedYieldGraphs[cropName]);
+              const series = items.length >= 2 ? [...items].reverse().map((x) => x.yieldDensity) : [meanDens * 0.86, meanDens * 0.93, meanDens];
+              const cLabels = items.length >= 2 ? [...items].reverse().map((x) => x.date.slice(5)) : (yieldPeriod === 'Month' ? ['W1', 'W2', 'Now'] : ['P1', 'P2', 'Now']);
+
+              return (
+                <div key={cropName} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                    <div style={{ minWidth: 0, flex: '1 1 130px' }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>{cropName}</div>
+                      <div style={{ fontSize: '10.5px', color: '#6B7280' }}>{items.length} records ({yieldPeriod})</div>
+                    </div>
+                    <button
+                      onClick={() => setCollapsedYieldGraphs((p) => ({ ...p, [cropName]: !p[cropName] }))}
+                      style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
+                    >
+                      {isCollapsed ? 'Show Graph' : 'Hide Graph'}
+                    </button>
+                  </div>
+
+                  {!isCollapsed && (
+                    <WebTrendChart
+                      values={series}
+                      safeMin={Number((meanDens * 0.88).toFixed(1))}
+                      safeMax={Number((meanDens * 1.08).toFixed(1))}
+                      color="#15803D"
+                      decimals={1}
+                      unit="kg/m²"
+                      showAllDots
+                      labels={cLabels}
+                    />
+                  )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
+                    <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                      <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Total</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800 }}>{totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}</div>
+                    </div>
+                    <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                      <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Density</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800 }}>{meanDens.toFixed(1)}</div>
+                    </div>
+                    <div style={{ backgroundColor: '#F8FAFC', padding: '6px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+                      <div style={{ fontSize: '9.5px', color: '#6B7280' }}>Grade A</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}%</div>
+                    </div>
+                  </div>
+
+                  {items.map((item) => (
+                    <div key={item.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                        <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#111827' }}>{item.batchCode} · {item.date}</span>
+                        <button onClick={() => setYieldBatches((prev) => prev.filter((b) => b.id !== item.id))} style={{ background: 'none', border: 'none', color: '#DC2626', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>Delete</button>
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#4B5563' }}>{item.totalKg} kg ({item.areaSqM} m²) · {item.yieldDensity} kg/m² · <strong style={{ color: '#15803D' }}>{item.gradeAPercent}% Gr A</strong></div>
+                    </div>
+                  ))}
                 </div>
-                <div style={{ fontSize: '12px', color: '#4B5563' }}>{item.totalKg} kg ({item.areaSqM} m²) · {item.yieldDensity} kg/m² · <strong style={{ color: '#15803D' }}>{item.gradeAPercent}% Grade A</strong></div>
-              </div>
-            ))}
+              );
+            })}
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -821,7 +1043,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               ))}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ================= TAB 3 (DEFAULT MAIN): MY FARMS + RENAME/DELETE ================= */}
         {activeScreen === 'farms' && (
@@ -894,18 +1117,24 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             {farms.map((farm, idx) => {
               const ctrlCount = farm.structures.reduce((s, st) => s + ensureControllers(st).length, 0);
-              const hasAttn = farm.structures.some((st) => st.controller.status === 'ATTENTION');
+              const unconfSet = new Set(unconfiguredSerials);
+              const hasUnconfigured = farm.structures.some((st) => ensureControllers(st).some((c) => unconfSet.has(c.serial)));
+              const hasAttn = farm.structures.some((st) => ensureControllers(st).some((c) => c.status === 'ATTENTION' || unconfSet.has(c.serial)));
               const isEd = editingFarmId === farm.id;
               return (
                 <div key={farm.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '14px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
+                  {/* Unclickable fixed-size dynamic blueprint derived from Console Web design */}
+                  <div style={{ width: '100%', height: '126px', borderRadius: '10px', overflow: 'hidden', border: '1px solid #1E293B', marginBottom: '8px', pointerEvents: 'none' }}>
+                    <WebFarmDesignLogo structures={farm.structures} unconfiguredSerials={unconfSet} />
+                  </div>
                   <div onClick={() => handleOpenFarm(farm.id, idx)} style={{ cursor: 'pointer' }}>
-                    <div style={{ width: '100%', maxWidth: '240px', margin: '0 auto 8px auto' }}>
-                      {farm.id === 'farm-genting-02' || idx % 2 === 1 ? <FarmTwoDrawing /> : <FarmOneDrawing />}
-                    </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7', color: hasAttn ? '#B45309' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                        {hasAttn ? '1 ATTENTION' : 'ALL ONLINE'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: hasAttn ? '#FEF3C7' : '#DCFCE7', color: hasAttn ? '#B45309' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
+                          {hasAttn ? 'ATTENTION' : 'ALL ONLINE'}
+                        </span>
+                        {hasUnconfigured && <span style={{ fontSize: '10px', fontWeight: 700, color: '#B45309' }}>Alarm not set</span>}
+                      </div>
                       <span style={{ fontSize: '11px', color: '#6B7280' }}>{farm.location}</span>
                     </div>
                     <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>{farm.name}</h4>
@@ -984,7 +1213,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             {selectedFarm.structures.map((struct) => {
               const ctrls = ensureControllers(struct);
-              const isAttn = ctrls.some((c) => c.status === 'ATTENTION');
+              const isAlert = ctrls.some((c) => c.status === 'ATTENTION');
+              const isUnconf = ctrls.some((c) => unconfiguredSerials.includes(c.serial));
+              const isAttn = isAlert || isUnconf;
               const isEd = editingFacId === struct.id;
               return (
                 <div key={struct.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px' }}>
@@ -996,10 +1227,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     }}
                     style={{ cursor: 'pointer' }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827', flex: 1 }}>{struct.name}</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                        {isAttn && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>ALERT</span>}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
+                      <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827', flex: 1, minWidth: 120 }}>{struct.name}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                        {isAlert && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>1 ALERT</span>}
+                        {isUnconf && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>ATTENTION · ALARM NOT SET</span>}
                         <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
                       </div>
                     </div>
@@ -1092,7 +1324,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             {facilityControllers.map((ctrl) => {
               const key = ctrl.id || ctrl.serial;
-              const isAttn = ctrl.status === 'ATTENTION';
+              const isUnconf = unconfiguredSerials.includes(ctrl.serial);
+              const isAttn = ctrl.status === 'ATTENTION' || isUnconf;
               const sCount = ctrl.sensors?.length || 0;
               const isExp = expandedCtrlId === key;
               return (
@@ -1106,12 +1339,13 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '4px' }}>
                       <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827', minWidth: 0, flex: '1 1 130px' }}>{ctrl.model}</span>
-                      <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{ctrl.status}</span>
+                      <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{isAttn ? 'ATTENTION' : ctrl.status}</span>
                     </div>
-                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '6px', wordBreak: 'break-word' }}>Serial: {ctrl.serial} · IntelliLink Bridged</div>
+                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '4px', wordBreak: 'break-word' }}>Serial: {ctrl.serial} · IntelliLink Port Bridged</div>
+                    {isUnconf && <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#B45309', marginBottom: '4px' }}>Alarm not set · Open Controls to set alarm thresholds</div>}
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
-                    <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>{ctrl.ipAddress} · {ctrl.rssi} dBm</span>
+                    <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>USB Port · RSSI {ctrl.rssi} dBm</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1337,6 +1571,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 <div style={{ fontFamily: 'monospace', fontSize: '10px', color: '#475569' }}>
                   OUT: Nutrient A, Nutrient B, Acid, Irrigation Valves (1–4)
                 </div>
+                <button
+                  onClick={() => {
+                    setUnconfiguredSerials((prev) => prev.filter((s) => s !== selectedController.serial));
+                    setCalibFeedback(`Alarm limits saved & enabled on ${selectedController.serial}`);
+                  }}
+                  style={{ padding: '7px', borderRadius: '7px', border: 'none', backgroundColor: '#15803D', color: '#FFFFFF', fontWeight: 700, fontSize: '11px', cursor: 'pointer' }}
+                >
+                  Save & Enable Alarm Limits
+                </button>
+                <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '6px', fontSize: '10px', color: '#64748B', fontFamily: 'monospace' }}>
+                  Network Config: IP {selectedController.ipAddress} · RSSI {selectedController.rssi} dBm
+                </div>
               </div>
             )}
 
@@ -1505,20 +1751,27 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & 24H/7D FILTER) ================= */}
+        {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & UNCONFIGURED ALERTS) ================= */}
         {activeScreen === 'alarms' && (() => {
           const filteredHist = historicalAlarms.filter((h) => (alarmTimeframe === '24H' ? h.tf === '24H' : true));
           const lockCount = filteredHist.filter((h) => h.sev === 'CRITICAL').length;
           const resCount = filteredHist.filter((h) => h.res !== 'LOCKOUT').length;
+          const missingAlarms: { farmId: string; farmName: string; structId: string; structName: string; serial: string; model: string }[] = [];
+          farms.forEach((f) => f.structures.forEach((st) => ensureControllers(st).forEach((c) => {
+            if (unconfiguredSerials.includes(c.serial)) {
+              missingAlarms.push({ farmId: f.id, farmName: f.name, structId: st.id, structName: st.name, serial: c.serial, model: c.model });
+            }
+          })));
+          const totalActive = active_alarms.length + missingAlarms.length;
           return (
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Alarms & Limit Setup</h3>
-                  <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Threshold Monitoring & Auto Dosing Lockouts</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: 0 }}>Alarms & Alerts</h3>
+                  <div style={{ fontSize: '11.5px', color: '#6B7280' }}>Active lockouts, history & unconfigured devices</div>
                 </div>
-                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: active_alarms.length > 0 ? '#FEE2E2' : '#DCFCE7', color: active_alarms.length > 0 ? '#DC2626' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
-                  {active_alarms.length > 0 ? `${active_alarms.length} ACTIVE` : 'ALL CLEAR'}
+                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: totalActive > 0 ? '#FEE2E2' : '#DCFCE7', color: totalActive > 0 ? '#DC2626' : '#15803D', padding: '2px 8px', borderRadius: '4px' }}>
+                  {totalActive > 0 ? `${totalActive} ALERTS` : 'ALL CLEAR'}
                 </span>
               </div>
 
@@ -1533,7 +1786,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                   <div style={{ fontSize: '10px', color: '#6B7280' }}>{alarmTimeframe} Events</div>
-                  <div style={{ fontSize: '16px', fontWeight: 800 }}>{filteredHist.length + active_alarms.length}</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800 }}>{filteredHist.length + totalActive}</div>
                 </div>
                 <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '8px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                   <div style={{ fontSize: '10px', color: '#DC2626' }}>Lockouts</div>
@@ -1547,7 +1800,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
               <div style={{ display: 'flex', gap: '6px' }}>
                 <button onClick={() => setAlarmSubTab('active')} style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${alarmSubTab === 'active' ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmSubTab === 'active' ? '#F0FDF4' : '#FFFFFF', color: alarmSubTab === 'active' ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
-                  Active & Limits ({active_alarms.length})
+                  Active & Alerts ({totalActive})
                 </button>
                 <button onClick={() => setAlarmSubTab('history')} style={{ flex: 1, padding: '6px', borderRadius: '8px', border: `1px solid ${alarmSubTab === 'history' ? '#15803D' : '#CBD5E1'}`, backgroundColor: alarmSubTab === 'history' ? '#F0FDF4' : '#FFFFFF', color: alarmSubTab === 'history' ? '#15803D' : '#475569', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
                   Historical Record ({filteredHist.length})
@@ -1566,7 +1819,26 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 ))
               ) : (
                 <>
-                  {active_alarms.length === 0 ? (
+                  {missingAlarms.map((m) => (
+                    <div
+                      key={m.serial}
+                      onClick={() => {
+                        autoOpenConfigRef.current = true;
+                        setSelectedFarmId(m.farmId);
+                        setSelectedFacilityId(m.structId);
+                        setSelectedControllerKey(m.serial);
+                        navigateTo('controller_detail');
+                      }}
+                      style={{ backgroundColor: '#FFFBEB', borderRadius: '12px', border: '1px solid #F59E0B', padding: '12px', cursor: 'pointer' }}
+                    >
+                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#B45309' }}>ATTENTION · ALARM NOT SET UP</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', marginTop: '2px' }}>{m.model} ({m.serial})</div>
+                      <div style={{ fontSize: '11px', color: '#78350F' }}>{m.farmName} · {m.structName}</div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D', marginTop: '4px' }}>Tap here to configure alarm limits ›</div>
+                    </div>
+                  ))}
+
+                  {active_alarms.length === 0 && missingAlarms.length === 0 ? (
                     <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '20px 16px', textAlign: 'center' }}>
                       <CheckCircle size={32} color="#15803D" style={{ margin: '0 auto 6px auto' }} />
                       <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#111827' }}>No Active Edge Alarms</div>
@@ -1583,32 +1855,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       </div>
                     ))
                   )}
-
-                  <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827' }}>Configure Alarm Thresholds</div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-                      <span>EC High Limit (mS)</span>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                        <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number((l.ecHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>-</button>
-                        <strong>{alarmLimits.ecHigh.toFixed(1)}</strong>
-                        <button onClick={() => setAlarmLimits((l) => ({ ...l, ecHigh: Number((l.ecHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>+</button>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-                      <span>pH High Limit</span>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                        <button onClick={() => setAlarmLimits((l) => ({ ...l, phHigh: Number((l.phHigh - 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>-</button>
-                        <strong>{alarmLimits.phHigh.toFixed(1)}</strong>
-                        <button onClick={() => setAlarmLimits((l) => ({ ...l, phHigh: Number((l.phHigh + 0.1).toFixed(1)) }))} style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>+</button>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setAlarmLimits((l) => ({ ...l, autoLockout: !l.autoLockout }))}
-                      style={{ padding: '8px', borderRadius: '8px', border: '1px solid #15803D', backgroundColor: alarmLimits.autoLockout ? '#F0FDF4' : '#FFFFFF', color: '#15803D', fontWeight: 700, fontSize: '11.5px', cursor: 'pointer' }}
-                    >
-                      Auto-Pause Dosing on Alarm Breach: {alarmLimits.autoLockout ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
                 </>
               )}
             </div>
@@ -1703,40 +1949,128 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         )}
       </div>
 
-      {/* Bottom-Right Authenticator-Style Dual Floating Cluster (Back when deep + Add when page supports adding) */}
-      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'yield'].includes(activeScreen)) && (
+      {dockSideToast && (
+        <div style={{ position: 'absolute', bottom: '126px', left: '50%', transform: 'translateX(-50%)', backgroundColor: '#0F172A', color: '#34D399', border: '1px solid #334155', padding: '5px 10px', borderRadius: '999px', fontSize: '10px', fontWeight: 700, zIndex: 55, whiteSpace: 'nowrap' }}>
+          {dockSideToast}
+        </div>
+      )}
+
+      {showDockQuickFilter && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
         <div
           style={{
             position: 'absolute',
-            right: '14px',
-            bottom: '84px',
+            bottom: '126px',
+            right: fabSide === 'right' ? '14px' : undefined,
+            left: fabSide === 'left' ? '14px' : undefined,
+            width: '215px',
+            backgroundColor: '#FFFFFF',
+            borderRadius: '12px',
+            border: '1px solid #15803D',
+            padding: '10px',
+            boxShadow: '0 8px 20px rgba(15,23,42,0.18)',
+            zIndex: 48,
+          }}
+        >
+          <div style={{ fontSize: '11px', fontWeight: 800, color: '#111827', marginBottom: '6px' }}>Quick Filter</div>
+          <div style={{ display: 'flex', gap: '4px' }}>
+            {activeScreen === 'yield'
+              ? (['Month', 'Quarter', 'Year'] as const).map((p) => (
+                  <button key={p} onClick={() => setYieldPeriod(p)} style={{ flex: 1, padding: '4px', borderRadius: '6px', border: `1px solid ${yieldPeriod === p ? '#15803D' : '#CBD5E1'}`, backgroundColor: yieldPeriod === p ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>{p}</button>
+                ))
+              : (['24H', '7D'] as const).map((tf) => {
+                  const act = activeScreen === 'trends' ? trendsTimeframe === tf : alarmTimeframe === tf;
+                  return (
+                    <button key={tf} onClick={() => (activeScreen === 'trends' ? setTrendsTimeframe(tf) : setAlarmTimeframe(tf))} style={{ flex: 1, padding: '4px', borderRadius: '6px', border: `1px solid ${act ? '#15803D' : '#CBD5E1'}`, backgroundColor: act ? '#F0FDF4' : '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>{tf}</button>
+                  );
+                })}
+          </div>
+        </div>
+      )}
+
+      {/* Grouped Floating Dock (Filter + Back + Add together · Long-press to move Left/Right) */}
+      {(isDeepScreen || ['farms', 'facilities', 'controllers', 'yield', 'trends', 'alarms'].includes(activeScreen)) && (
+        <div
+          onMouseDown={() => {
+            if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current);
+            dockHoldTimerRef.current = window.setTimeout(() => {
+              setFabSide((prev) => {
+                const next = prev === 'right' ? 'left' : 'right';
+                setDockSideToast(`Dock moved to ${next === 'left' ? 'Left' : 'Right'}`);
+                window.setTimeout(() => setDockSideToast(null), 1800);
+                return next;
+              });
+            }, 450);
+          }}
+          onMouseUp={() => { if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current); }}
+          onMouseLeave={() => { if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current); }}
+          onTouchStart={() => {
+            if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current);
+            dockHoldTimerRef.current = window.setTimeout(() => {
+              setFabSide((prev) => (prev === 'right' ? 'left' : 'right'));
+            }, 450);
+          }}
+          onTouchEnd={() => { if (dockHoldTimerRef.current) window.clearTimeout(dockHoldTimerRef.current); }}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{
+            position: 'absolute',
+            right: fabSide === 'right' ? '14px' : undefined,
+            left: fabSide === 'left' ? '14px' : undefined,
+            bottom: '68px',
             display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-end',
-            gap: '8px',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '5px 6px',
+            borderRadius: '16px',
+            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+            border: '1px solid #334155',
+            boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
             zIndex: 45,
           }}
         >
+          <span title="Long press to move left/right" style={{ color: '#94A3B8', display: 'flex', alignItems: 'center', padding: '0 2px', cursor: 'grab' }}>
+            <GripVertical size={13} />
+          </span>
           {isDeepScreen && (
             <button
               type="button"
               onClick={goBack}
               aria-label={`Back to ${prevScreenLabel}`}
               style={{
-                width: '46px',
-                height: '46px',
-                borderRadius: '14px',
-                backgroundColor: '#0F172A',
+                width: '38px',
+                height: '38px',
+                borderRadius: '11px',
+                backgroundColor: '#1E293B',
                 border: '1px solid #334155',
                 color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
                 cursor: 'pointer',
               }}
             >
-              <ArrowLeft size={20} color="#34D399" />
+              <ArrowLeft size={18} color="#34D399" />
+            </button>
+          )}
+          {['trends', 'yield', 'alarms'].includes(activeScreen) && (
+            <button
+              type="button"
+              onClick={() => setShowDockQuickFilter((v) => !v)}
+              aria-label="Filter view"
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: '11px',
+                backgroundColor: showDockQuickFilter ? '#065F46' : '#1E293B',
+                border: `1px solid ${showDockQuickFilter ? '#34D399' : '#334155'}`,
+                color: '#FFFFFF',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <SlidersHorizontal size={16} color="#FFFFFF" />
             </button>
           )}
           {['farms', 'facilities', 'controllers', 'yield'].includes(activeScreen) && (() => {
@@ -1780,20 +2114,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 onClick={handleAddClick}
                 aria-label={label}
                 style={{
-                  width: '46px',
-                  height: '46px',
-                  borderRadius: '14px',
-                  backgroundColor: isOpen ? '#334155' : '#15803D',
-                  border: `1px solid ${isOpen ? '#475569' : '#166534'}`,
+                  width: '38px',
+                  height: '38px',
+                  borderRadius: '11px',
+                  backgroundColor: isOpen ? '#475569' : '#15803D',
+                  border: `1px solid ${isOpen ? '#64748B' : '#166534'}`,
                   color: '#FFFFFF',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: '0 6px 16px rgba(15, 23, 42, 0.28)',
                   cursor: 'pointer',
                 }}
               >
-                {isOpen ? <X size={19} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={19} color="#FFFFFF" /> : <Plus size={20} color="#FFFFFF" />}
+                {isOpen ? <X size={17} color="#FFFFFF" /> : activeScreen === 'controllers' ? <QrCode size={17} color="#FFFFFF" /> : <Plus size={18} color="#FFFFFF" />}
               </button>
             );
           })()}
@@ -1821,7 +2154,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             icon: <Layers size={17} />,
             match: ['farms', 'facilities', 'controllers', 'controller_detail', 'add_farm', 'link_controller'],
           },
-          { id: 'alarms', label: `Alarms (${active_alarms.length})`, icon: <Bell size={17} />, match: ['alarms'] },
+          { id: 'alarms', label: `Alarms (${active_alarms.length + unconfiguredSerials.length})`, icon: <Bell size={17} />, match: ['alarms'] },
           { id: 'profile', label: 'Profile', icon: <User size={17} />, match: ['profile'] },
         ].map((tab) => {
           const isAct = tab.match.includes(activeScreen);
