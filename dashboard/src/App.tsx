@@ -7,7 +7,25 @@ import { useFarmWebSocket } from './hooks/useFarmWebSocket';
 import type { ZoneSetpoint } from '@autogrow/shared';
 
 export default function App() {
-  const { metrics, actuators, active_alarms, setpoint, connectionStatus } = useFarmWebSocket();
+  const {
+    metrics,
+    actuators,
+    active_alarms,
+    setpoint,
+    connectionStatus,
+    routeMode,
+    activeHttpBase,
+    lanUrl,
+    cloudUrl,
+    linkNotice,
+    gatewayTelemetry,
+    configureGateways,
+    resetToDemo,
+    scanUsbBus,
+    sendPing,
+    emitTestAlarm
+  } = useFarmWebSocket();
+
   const [farms, setFarms] = useState<FarmLocationData[]>(() =>
     FARMS_DATA.map((f) => ({ ...f, isActive: true }))
   );
@@ -27,9 +45,7 @@ export default function App() {
 
   // Trigger manual actuator override with UUID, expiry, and bounded duration
   const handleTriggerCommand = async (actuatorId: string, durationSec: number): Promise<boolean> => {
-    const host = window.location.hostname || 'localhost';
-    if (host.includes('github.io') || host.includes('vercel.app')) {
-      // Cloud simulation mode
+    if (routeMode === 'DEMO' || !activeHttpBase) {
       return true;
     }
     const now = Date.now();
@@ -40,13 +56,13 @@ export default function App() {
       actuator_id: actuatorId,
       action: 'RUN_TIMED',
       duration_sec: durationSec,
-      issued_by: 'operator-dashboard-manual',
+      issued_by: 'web-scada-operator',
       created_at: new Date(now).toISOString(),
       expires_at: new Date(now + 10000).toISOString()
     };
 
     try {
-      const res = await fetch(`http://${host}:8080/api/commands`, {
+      const res = await fetch(`${activeHttpBase}/api/commands`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -60,12 +76,11 @@ export default function App() {
 
   // Acknowledge Alarm
   const handleAcknowledgeAlarm = async (alarmId: string) => {
-    const host = window.location.hostname || 'localhost';
-    if (host.includes('github.io') || host.includes('vercel.app')) {
+    if (routeMode === 'DEMO' || !activeHttpBase) {
       return;
     }
     try {
-      await fetch(`http://${host}:8080/api/alarms/${alarmId}/ack`, { method: 'POST' });
+      await fetch(`${activeHttpBase}/api/alarms/${encodeURIComponent(alarmId)}/ack`, { method: 'POST' });
     } catch (e) {
       console.error('[Ack Alarm Failed]', e);
     }
@@ -73,12 +88,11 @@ export default function App() {
 
   // Save Setpoints
   const handleSaveSetpoint = async (newSetpoint: ZoneSetpoint) => {
-    const host = window.location.hostname || 'localhost';
-    if (host.includes('github.io') || host.includes('vercel.app')) {
+    if (routeMode === 'DEMO' || !activeHttpBase) {
       return;
     }
     try {
-      await fetch(`http://${host}:8080/api/setpoints`, {
+      await fetch(`${activeHttpBase}/api/setpoints`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newSetpoint)
@@ -88,7 +102,6 @@ export default function App() {
     }
   };
 
-  // If user opens directly on a physical smartphone screen, render full-bleed mobile UI directly
   if (isMobileScreen) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: '#FFFFFF' }}>
@@ -102,6 +115,11 @@ export default function App() {
           active_alarms={active_alarms}
           setpoint={setpoint}
           connectionStatus={connectionStatus}
+          routeMode={routeMode}
+          activeHttpBase={activeHttpBase}
+          gatewayTelemetry={gatewayTelemetry}
+          onScanGateway={scanUsbBus}
+          onPingGateway={() => sendPing('Ping from SCADA Mobile View')}
           onTriggerCommand={handleTriggerCommand}
           onAcknowledgeAlarm={handleAcknowledgeAlarm}
           isStandaloneMobile={true}
@@ -116,11 +134,9 @@ export default function App() {
     );
   }
 
-  // Desktop or Tablet Browser: Show either WarehouseOS-style Farm 3D Digital Twin or Mobile Simulator
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#F8FAFC' }}>
       {viewMode === 'mobile' ? (
-        /* Mobile App View with studio frame and toggle back to 3D Digital Twin */
         <main style={{ padding: '24px', maxWidth: '1440px', margin: '0 auto' }}>
           <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <button
@@ -156,13 +172,17 @@ export default function App() {
             active_alarms={active_alarms}
             setpoint={setpoint}
             connectionStatus={connectionStatus}
+            routeMode={routeMode}
+            activeHttpBase={activeHttpBase}
+            gatewayTelemetry={gatewayTelemetry}
+            onScanGateway={scanUsbBus}
+            onPingGateway={() => sendPing('Ping from SCADA Mobile View')}
             onTriggerCommand={handleTriggerCommand}
             onAcknowledgeAlarm={handleAcknowledgeAlarm}
             isStandaloneMobile={false}
           />
         </main>
       ) : (
-        /* Full Farm Digital Twin Control Center (WarehouseOS Style with 1x1 Tile Grid) */
         <FarmOSControlCenter
           farms={farms}
           onFarmsChange={setFarms}
@@ -173,6 +193,17 @@ export default function App() {
           active_alarms={active_alarms}
           setpoint={setpoint}
           connectionStatus={connectionStatus}
+          routeMode={routeMode}
+          activeHttpBase={activeHttpBase}
+          lanUrl={lanUrl}
+          cloudUrl={cloudUrl}
+          linkNotice={linkNotice}
+          gatewayTelemetry={gatewayTelemetry}
+          onConfigureGateways={configureGateways}
+          onResetToDemo={resetToDemo}
+          onScanUsbBus={scanUsbBus}
+          onSendPing={sendPing}
+          onEmitTestAlarm={emitTestAlarm}
           onToggleViewMode={setViewMode}
           onOpenSetpoints={() => setIsSetpointsOpen(true)}
           onTriggerCommand={handleTriggerCommand}
@@ -181,7 +212,6 @@ export default function App() {
         />
       )}
 
-      {/* Setpoints Dialog Modal */}
       <SetpointsModal
         isOpen={isSetpointsOpen}
         onClose={() => setIsSetpointsOpen(false)}

@@ -3,22 +3,25 @@ import { METRIC_METADATA } from '@autogrow/shared';
 
 interface TelemetryChartProps {
   currentMetricValues: Record<string, number>;
+  edgeHttpBase?: string;
 }
 
-export const TelemetryChart: React.FC<TelemetryChartProps> = ({ currentMetricValues }) => {
+export const TelemetryChart: React.FC<TelemetryChartProps> = ({ currentMetricValues, edgeHttpBase }) => {
   const [selectedMetric, setSelectedMetric] = useState<'vpd' | 'ec' | 'ph' | 'temp_air' | 'vwc'>('vpd');
   const [historyData, setHistoryData] = useState<{ bucket_minute: string; avg_val: number; min_val: number; max_val: number }[]>([]);
 
   const fetchHistory = async (metric: string) => {
+    if (!edgeHttpBase) {
+      generateSyntheticPreview(metric);
+      return;
+    }
     try {
-      const host = window.location.hostname || 'localhost';
-      const res = await fetch(`http://${host}:8080/api/telemetry/history?metric=${metric}&hours=24`);
+      const res = await fetch(`${edgeHttpBase}/api/telemetry/history?metric=${metric}&hours=24`);
       if (res.ok) {
         const json = await res.json();
         setHistoryData(json.history || []);
       }
     } catch {
-      // If edge offline, fallback to generated curve for preview
       generateSyntheticPreview(metric);
     }
   };

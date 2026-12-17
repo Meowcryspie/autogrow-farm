@@ -7,7 +7,8 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/server.js",
-    "dev": "tsc && node dist/server.js"
+    "dev": "tsc && node dist/server.js",
+    "dev:relay": "tsc && node dist/cloudRelay.js"
   },
   "dependencies": {
     "@autogrow/shared": "file:../shared",

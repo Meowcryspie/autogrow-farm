@@ -22,7 +22,10 @@ import { FarmDigitalTwinMap, TileStructure, FARMS_DATA, FarmLocationData, ensure
 import { ExecutiveAnalyticsDashboard } from './ExecutiveAnalyticsDashboard';
 import { FarmOutputAnalytics } from './FarmOutputAnalytics';
 import { DoseSuggestions } from './DoseSuggestions';
+import { ActuatorMatrix } from './ActuatorMatrix';
+import { AlarmsFeed } from './AlarmsFeed';
 import type { ZoneSetpoint, ActuatorState, AlarmEvent } from '@autogrow/shared';
+import type { GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
 
 interface FarmOSControlCenterProps {
   farms?: FarmLocationData[];
@@ -34,6 +37,17 @@ interface FarmOSControlCenterProps {
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
   connectionStatus: 'CONNECTED' | 'CONNECTING' | 'OFFLINE';
+  routeMode?: GatewayRouteMode;
+  activeHttpBase?: string;
+  lanUrl?: string;
+  cloudUrl?: string;
+  linkNotice?: string | null;
+  gatewayTelemetry?: GatewayHardwareTelemetry | null;
+  onConfigureGateways?: (lanUrl: string, cloudUrl: string) => Promise<void>;
+  onResetToDemo?: () => void;
+  onScanUsbBus?: () => Promise<{ ok: boolean; message: string }>;
+  onSendPing?: (message?: string) => Promise<boolean>;
+  onEmitTestAlarm?: () => Promise<boolean>;
   onToggleViewMode: (mode: 'mobile' | 'desktop') => void;
   onOpenSetpoints: () => void;
   onTriggerCommand: (actuatorId: string, durationSec: number) => Promise<boolean>;
@@ -47,15 +61,26 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   activeFarmIndex: controlledFarmIndex,
   onActiveFarmIndexChange,
   metrics: _metrics,
-  actuators: _actuators,
-  active_alarms: _active_alarms,
+  actuators,
+  active_alarms,
   setpoint,
   connectionStatus,
+  routeMode = 'DEMO',
+  activeHttpBase = '',
+  lanUrl = '',
+  cloudUrl = '',
+  linkNotice = null,
+  gatewayTelemetry = null,
+  onConfigureGateways,
+  onResetToDemo,
+  onScanUsbBus,
+  onSendPing,
+  onEmitTestAlarm,
   onToggleViewMode,
   onOpenSetpoints,
   onTriggerCommand,
   onSaveSetpoint,
-  onAcknowledgeAlarm: _onAcknowledgeAlarm
+  onAcknowledgeAlarm
 }) => {
   // Navigation tabs (Unified: Overview is combined with 3D map)
   const [navTab, setNavTab] = useState<'map' | 'controllers' | 'harvest' | 'analytics'>('map');
@@ -97,6 +122,56 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   const [deleteConfirmText, setDeleteConfirmText] = useState<string>('');
   const [deleteConfirmChecked, setDeleteConfirmChecked] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // IntelliLink Gateway Link Modal & Live Action Feedback
+  const [isGatewayModalOpen, setIsGatewayModalOpen] = useState<boolean>(false);
+  const [draftLanUrl, setDraftLanUrl] = useState<string>(lanUrl || 'http://10.60.23.236:8080');
+  const [draftCloudUrl, setDraftCloudUrl] = useState<string>(cloudUrl || '');
+  const [gatewayActionMsg, setGatewayActionMsg] = useState<string | null>(null);
+
+  const openGatewayModal = () => {
+    setDraftLanUrl(lanUrl || 'http://10.60.23.236:8080');
+    setDraftCloudUrl(cloudUrl || '');
+    setIsGatewayModalOpen(true);
+  };
+
+  const handleSaveGatewayConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (onConfigureGateways) {
+      await onConfigureGateways(draftLanUrl, draftCloudUrl);
+    }
+    setIsGatewayModalOpen(false);
+    showFarmToast('Gateway endpoints updated — connecting...');
+  };
+
+  const handleScanUsbClick = async () => {
+    if (!onScanUsbBus) return;
+    const res = await onScanUsbBus();
+    setGatewayActionMsg(res.message);
+    setTimeout(() => setGatewayActionMsg(null), 4000);
+  };
+
+  const handlePingClick = async () => {
+    if (!onSendPing) return;
+    const ok = await onSendPing();
+    setGatewayActionMsg(ok ? 'Ping sent to Pi — waiting for WebSocket echo...' : 'Ping failed: connect to a live Pi Gateway first.');
+    setTimeout(() => setGatewayActionMsg(null), 4000);
+  };
+
+  const handleTestAlarmClick = async () => {
+    if (!onEmitTestAlarm) return;
+    const ok = await onEmitTestAlarm();
+    setGatewayActionMsg(ok ? 'Test Alarm pushed through Pi to SCADA & Mobile.' : 'Connect to a live Pi Gateway first.');
+    setTimeout(() => setGatewayActionMsg(null), 4000);
+  };
+
+  const formatUptime = (sec?: number | null) => {
+    if (typeof sec !== 'number' || sec < 0) return '--';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+  };
 
   const handleOpenAddFarm = () => {
     setNewFarmName('');
@@ -409,14 +484,49 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
           {isSidebarOpen ? (
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span style={{ fontSize: '11px', fontWeight: 800, color: '#FFFFFF' }}>EDGE ENGINE</span>
-                <span style={{ fontSize: '9px', fontWeight: 800, fontFamily: 'monospace', color: '#34D399', backgroundColor: 'rgba(16, 185, 129, 0.2)', padding: '1px 5px', borderRadius: '4px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#FFFFFF' }}>
+                  {routeMode === 'DIRECT_LAN' ? 'ON-SITE DIRECT' : routeMode === 'CLOUD_RELAY' ? 'CLOUD RELAY' : 'DEMO ENGINE'}
+                </span>
+                <span style={{
+                  fontSize: '9px',
+                  fontWeight: 800,
+                  fontFamily: 'monospace',
+                  color: connectionStatus === 'CONNECTED' ? '#34D399' : connectionStatus === 'CONNECTING' ? '#FBBF24' : '#F87171',
+                  backgroundColor: connectionStatus === 'CONNECTED' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)',
+                  padding: '1px 5px',
+                  borderRadius: '4px'
+                }}>
                   {connectionStatus}
                 </span>
               </div>
-              <div style={{ fontSize: '10px', color: '#64748B', marginBottom: '10px' }}>
-                SQLite WAL · Port 8080 · 14 Nodes
+              <div style={{ fontSize: '10px', color: '#94A3B8', marginBottom: '8px', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                {routeMode === 'DEMO'
+                  ? 'Demo Preview · No Pi Linked'
+                  : `${gatewayTelemetry?.gatewayId || activeHttpBase || 'intellilink'} · CPU ${gatewayTelemetry?.cpuTempC ?? '--'}°C`}
               </div>
+              <button
+                onClick={openGatewayModal}
+                data-testid="configure-gateway-btn"
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  padding: '7px',
+                  marginBottom: '6px',
+                  backgroundColor: '#0F172A',
+                  border: '1px solid #334155',
+                  borderRadius: '6px',
+                  color: '#E2E8F0',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Cpu size={13} color="#34D399" />
+                <span>Gateway Link Settings</span>
+              </button>
               <button
                 onClick={() => onToggleViewMode('mobile')}
                 style={{
@@ -814,6 +924,151 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
 
         {/* 4. Main Dashboard Body */}
         <main style={{ flex: 1, padding: '24px', maxWidth: '1600px', width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {/* Hardware-Grounded Live IntelliLink Status & Peer Presence Strip */}
+          <section
+            data-testid="intellilink-gateway-bar"
+            style={{
+              backgroundColor: '#0F172A',
+              border: '1px solid #334155',
+              borderRadius: '10px',
+              padding: '12px 16px',
+              color: '#E2E8F0',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px'
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '260px', flex: '1 1 420px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span
+                  data-testid="gateway-route-pill"
+                  style={{
+                    fontSize: '10.5px',
+                    fontWeight: 800,
+                    fontFamily: 'monospace',
+                    padding: '3px 8px',
+                    borderRadius: '4px',
+                    border: `1px solid ${
+                      connectionStatus === 'OFFLINE'
+                        ? '#DC2626'
+                        : routeMode === 'CLOUD_RELAY'
+                          ? '#0284C7'
+                          : routeMode === 'DIRECT_LAN'
+                            ? '#10B981'
+                            : '#475569'
+                    }`,
+                    color:
+                      connectionStatus === 'OFFLINE'
+                        ? '#FCA5A5'
+                        : routeMode === 'CLOUD_RELAY'
+                          ? '#38BDF8'
+                          : routeMode === 'DIRECT_LAN'
+                            ? '#34D399'
+                            : '#CBD5E1',
+                    backgroundColor: '#1E293B'
+                  }}
+                >
+                  {connectionStatus === 'OFFLINE'
+                    ? 'OFFLINE · PI UNREACHABLE'
+                    : routeMode === 'DIRECT_LAN'
+                      ? `ON-SITE DIRECT · PI ${connectionStatus}`
+                      : routeMode === 'CLOUD_RELAY'
+                        ? `CLOUD SERVER · ${connectionStatus}`
+                        : 'DEMO PREVIEW (NO GATEWAY LINKED)'}
+                </span>
+
+                {routeMode !== 'DEMO' && gatewayTelemetry && (
+                  <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                    {gatewayTelemetry.gatewayId} · CPU {gatewayTelemetry.cpuTempC ?? '--'}°C · Up {formatUptime(gatewayTelemetry.osUptimeSeconds)} · RAM {gatewayTelemetry.memFreeMb ?? '--'} MB
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'monospace', color: '#94A3B8' }}>
+                <span>
+                  USB:{' '}
+                  <strong style={{ color: gatewayTelemetry?.controllerAttached ? '#34D399' : '#FBBF24' }}>
+                    {routeMode === 'DEMO'
+                      ? 'Demo Simulated'
+                      : gatewayTelemetry?.controllerAttached
+                        ? `${gatewayTelemetry.usbDevices.map((d) => d.port).join(', ')} Detected`
+                        : '0 Controllers Attached (-- Wait USB)'}
+                  </strong>
+                </span>
+                {routeMode !== 'DEMO' && gatewayTelemetry && (
+                  <span>
+                    Peers:{' '}
+                    <strong style={{ color: '#F8FAFC' }}>
+                      SCADA ({gatewayTelemetry.scadaClients}) · Mobile App ({gatewayTelemetry.mobileClients})
+                    </strong>
+                  </span>
+                )}
+                {gatewayTelemetry?.lastCommand && (
+                  <span>
+                    Last Cmd:{' '}
+                    <strong style={{ color: '#34D399' }}>
+                      {gatewayTelemetry.lastCommand.actuator_id} ({gatewayTelemetry.lastCommand.duration_sec}s) by {gatewayTelemetry.lastCommand.issued_by}
+                    </strong>
+                  </span>
+                )}
+                {gatewayTelemetry?.lastPing && (
+                  <span>
+                    Last Ping:{' '}
+                    <strong style={{ color: '#38BDF8' }}>
+                      #{gatewayTelemetry.lastPing.id}: {gatewayTelemetry.lastPing.message} ({gatewayTelemetry.lastPing.source})
+                    </strong>
+                  </span>
+                )}
+              </div>
+
+              {(linkNotice || gatewayActionMsg) && (
+                <div style={{ fontSize: '11px', color: gatewayActionMsg ? '#34D399' : '#FBBF24', fontFamily: 'monospace' }}>
+                  {gatewayActionMsg || linkNotice}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {routeMode !== 'DEMO' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleScanUsbClick}
+                    data-testid="scada-scan-usb-btn"
+                    style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#E2E8F0', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Scan USB
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePingClick}
+                    data-testid="scada-ping-pi-btn"
+                    style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#38BDF8', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Ping Pi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTestAlarmClick}
+                    data-testid="scada-test-alarm-btn"
+                    style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#FBBF24', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Test Alarm
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={openGatewayModal}
+                style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#15803D', border: '1px solid #10B981', color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+              >
+                {routeMode === 'DEMO' ? 'Connect to Pi' : 'Gateway Link'}
+              </button>
+            </div>
+          </section>
+
           {navTab === 'map' && (
             <>
               {/* 3D Farm Digital Twin Map with 1x1 Isometric Tile Grid, FarmVille Resizing & Multi-Farm Controls */}
@@ -858,63 +1113,71 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
           )}
 
           {navTab === 'controllers' && (
-            <div style={{
-              backgroundColor: '#FFFFFF',
-              borderRadius: '12px',
-              border: '1px solid #E2E8F0',
-              padding: '24px'
-            }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '12px',
-                padding: '14px 16px',
-                borderRadius: '10px',
-                backgroundColor: '#0F172A',
-                color: '#FFFFFF',
-                marginBottom: '18px'
+                backgroundColor: '#FFFFFF',
+                borderRadius: '12px',
+                border: '1px solid #E2E8F0',
+                padding: '24px'
               }}>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: '#34D399', fontFamily: 'monospace' }}>
-                    INTELLILINK RASPBERRY PI GATEWAY · USB / INLINE BRIDGE
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                  padding: '14px 16px',
+                  borderRadius: '10px',
+                  backgroundColor: '#0F172A',
+                  color: '#FFFFFF',
+                  marginBottom: '18px'
+                }}>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#34D399', fontFamily: 'monospace' }}>
+                      INTELLILINK RASPBERRY PI GATEWAY · {routeMode}
+                    </div>
+                    <h2 style={{ fontSize: '17px', fontWeight: 800, margin: '4px 0 2px 0' }}>
+                      Hardware Fleet · {currentFarm.name}
+                    </h2>
+                    <div style={{ fontSize: '12px', color: '#94A3B8' }}>
+                      {routeMode !== 'DEMO' && gatewayTelemetry && !gatewayTelemetry.controllerAttached
+                        ? 'Gateway reachable — 0 USB controllers plugged in (/dev/ttyACM* standby).'
+                        : 'Live USB/Inline controller inventory bridged via Edge Engine.'}
+                    </div>
                   </div>
-                  <h2 style={{ fontSize: '17px', fontWeight: 800, margin: '4px 0 2px 0' }}>
-                    Hardware Fleet · {currentFarm.name}
-                  </h2>
-                  <div style={{ fontSize: '12px', color: '#94A3B8' }}>
-                    Live USB/Inline controller inventory bridged via Edge Engine. High/Low threshold alarms lock out dosing automatically.
-                  </div>
+                  <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', padding: '4px 10px', borderRadius: '6px', backgroundColor: 'rgba(16, 185, 129, 0.18)', color: '#34D399' }}>
+                    {connectionStatus}
+                  </span>
                 </div>
-                <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', padding: '4px 10px', borderRadius: '6px', backgroundColor: 'rgba(16, 185, 129, 0.18)', color: '#34D399' }}>
-                  GATEWAY ONLINE
-                </span>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+                  {currentFarm.structures.flatMap((struct) =>
+                    ensureControllers(struct).map((c, idx) => {
+                      const isAttn = c.status === 'ATTENTION';
+                      const noUsb = routeMode !== 'DEMO' && gatewayTelemetry && !gatewayTelemetry.controllerAttached;
+                      return (
+                        <div key={`${struct.id}-${c.id || c.serial}-${idx}`} style={{ padding: '16px', borderRadius: '8px', border: `1px solid ${isAttn ? '#FCD34D' : '#E2E8F0'}`, backgroundColor: isAttn ? '#FFFBEB' : '#F8FAFC' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                            <span style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{c.model}</span>
+                            <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: noUsb ? '#B45309' : isAttn ? '#B45309' : '#10B981' }}>
+                              {noUsb ? 'USB STANDBY' : isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>Facility: <strong>{struct.name}</strong> ({struct.zone})</div>
+                          <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B' }}>Serial: {c.serial} · IP: {c.ipAddress} · Bridge: {c.wifiSSID}</div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #E2E8F0', fontSize: '11px' }}>
+                            <span>Signal: <strong>{c.rssi} dBm</strong> · {noUsb ? '0 USB' : `${c.sensors?.length || 4} Probes`}</span>
+                            <span>Live EC: <strong style={{ color: noUsb ? '#B45309' : '#10B981' }}>{noUsb ? '-- mS' : `${struct.metrics.ec.toFixed(2)} mS`}</strong></span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
-                {currentFarm.structures.flatMap((struct) =>
-                  ensureControllers(struct).map((c, idx) => {
-                    const isAttn = c.status === 'ATTENTION';
-                    return (
-                      <div key={`${struct.id}-${c.id || c.serial}-${idx}`} style={{ padding: '16px', borderRadius: '8px', border: `1px solid ${isAttn ? '#FCD34D' : '#E2E8F0'}`, backgroundColor: isAttn ? '#FFFBEB' : '#F8FAFC' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                          <span style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{c.model}</span>
-                          <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#B45309' : '#10B981' }}>
-                            {isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>Facility: <strong>{struct.name}</strong> ({struct.zone})</div>
-                        <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B' }}>Serial: {c.serial} · IP: {c.ipAddress} · Bridge: {c.wifiSSID}</div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #E2E8F0', fontSize: '11px' }}>
-                          <span>Signal: <strong>{c.rssi} dBm</strong> · {c.sensors?.length || 4} Probes</span>
-                          <span>Live EC: <strong style={{ color: '#10B981' }}>{struct.metrics.ec.toFixed(2)} mS</strong></span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+              <ActuatorMatrix actuators={actuators} onTriggerCommand={onTriggerCommand} />
+              <AlarmsFeed alarms={active_alarms} onAcknowledgeAlarm={onAcknowledgeAlarm} />
             </div>
           )}
 
@@ -1241,6 +1504,102 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Configure Dual-Mode IntelliLink Gateway Modal */}
+      {isGatewayModalOpen && (
+        <div
+          data-testid="gateway-config-modal"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 130,
+            padding: '20px'
+          }}
+        >
+          <form
+            onSubmit={handleSaveGatewayConfig}
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: '12px',
+              maxWidth: '480px',
+              width: '100%',
+              border: '1px solid #CBD5E1',
+              padding: '22px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
+                IntelliLink Dual-Mode Connection
+              </h3>
+              <button type="button" onClick={() => setIsGatewayModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}>
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ margin: 0, fontSize: '12px', color: '#475569' }}>
+              On-Site Direct LAN is tried first (~1s). If unreachable, SCADA automatically falls back to your Cloud Server URL.
+            </p>
+            <div>
+              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                1. On-Site Direct Pi URL (Same Wi-Fi / Hotspot)
+              </label>
+              <input
+                type="text"
+                data-testid="gateway-lan-input"
+                value={draftLanUrl}
+                onChange={(e) => setDraftLanUrl(e.target.value)}
+                placeholder="http://10.60.23.236:8080"
+                style={{ width: '100%', padding: '8px 10px', border: '1px solid #CBD5E1', borderRadius: '6px', fontSize: '12.5px', fontFamily: 'monospace' }}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                2. Off-Site Cloud Server / Relay URL (Optional)
+              </label>
+              <input
+                type="text"
+                data-testid="gateway-cloud-input"
+                value={draftCloudUrl}
+                onChange={(e) => setDraftCloudUrl(e.target.value)}
+                placeholder="http://10.60.23.229:8090 or https://api.autogrow.my"
+                style={{ width: '100%', padding: '8px 10px', border: '1px solid #CBD5E1', borderRadius: '6px', fontSize: '12.5px', fontFamily: 'monospace' }}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setDraftLanUrl('http://10.60.23.236:8080')}
+                style={{ padding: '5px 8px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Use Pi 10.60.23.236:8080
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onResetToDemo) onResetToDemo();
+                  setIsGatewayModalOpen(false);
+                }}
+                style={{ padding: '5px 8px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FEF2F2', color: '#DC2626', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Disconnect (Demo Mode)
+              </button>
+            </div>
+            <button
+              type="submit"
+              data-testid="save-gateway-config-btn"
+              style={{ padding: '10px', borderRadius: '8px', border: 'none', backgroundColor: '#0F172A', color: '#FFFFFF', fontSize: '13px', fontWeight: 800, cursor: 'pointer' }}
+            >
+              Save &amp; Connect Gateway
+            </button>
+          </form>
         </div>
       )}
     </div>

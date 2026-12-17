@@ -28,6 +28,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
+import type { GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
 import { EcGauge } from './graphics/EcGauge';
 import {
   AttachedController,
@@ -307,6 +308,11 @@ interface PhoneAppViewProps {
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
   connectionStatus: 'CONNECTED' | 'CONNECTING' | 'OFFLINE';
+  routeMode?: GatewayRouteMode;
+  activeHttpBase?: string;
+  gatewayTelemetry?: GatewayHardwareTelemetry | null;
+  onScanGateway?: () => Promise<{ ok: boolean; message: string }>;
+  onPingGateway?: () => Promise<boolean>;
   onTriggerCommand: (actuatorId: string, durationSec: number) => Promise<boolean>;
   onAcknowledgeAlarm: (alarmId: string) => Promise<void>;
   isStandaloneMobile?: boolean;
@@ -342,6 +348,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   active_alarms,
   setpoint,
   connectionStatus,
+  routeMode = 'DEMO',
+  activeHttpBase = '',
+  gatewayTelemetry = null,
+  onScanGateway,
+  onPingGateway,
   onTriggerCommand,
   onAcknowledgeAlarm,
   isStandaloneMobile = false,
@@ -615,34 +626,53 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   };
   const currentFrame = presets[selectedPreset];
 
+  const isWaitingForUsb =
+    connectionStatus === 'CONNECTED' &&
+    routeMode !== 'DEMO' &&
+    gatewayTelemetry !== null &&
+    !gatewayTelemetry.controllerAttached;
+
   const rawEC =
-    connectionStatus === 'CONNECTED' && metrics.ec !== undefined
-      ? metrics.ec
-      : selectedFacility?.metrics.ec ?? 1.82;
-  const livePH =
-    connectionStatus === 'CONNECTED' && metrics.ph !== undefined
+    isWaitingForUsb
+      ? 0
+      : connectionStatus === 'CONNECTED' && metrics.ec !== undefined
+        ? metrics.ec
+        : selectedFacility?.metrics.ec ?? 1.82;
+  const liveECDisplay = isWaitingForUsb ? '--' : rawEC.toFixed(2);
+  const livePH = isWaitingForUsb
+    ? '--'
+    : connectionStatus === 'CONNECTED' && metrics.ph !== undefined
       ? metrics.ph.toFixed(2)
       : (selectedFacility?.metrics.ph ?? 5.85).toFixed(2);
-  const liveTemp = metrics.temp_air !== undefined ? metrics.temp_air.toFixed(1) : '22.4';
-  const liveWaterTemp =
-    connectionStatus === 'CONNECTED' && metrics.temp_water !== undefined
+  const liveTemp = isWaitingForUsb
+    ? '--'
+    : metrics.temp_air !== undefined
+      ? metrics.temp_air.toFixed(1)
+      : '22.4';
+  const liveWaterTemp = isWaitingForUsb
+    ? '--'
+    : connectionStatus === 'CONNECTED' && metrics.temp_water !== undefined
       ? metrics.temp_water.toFixed(1)
       : (selectedFacility?.metrics.waterTemp ?? 21.0).toFixed(1);
-  const liveVPD =
-    connectionStatus === 'CONNECTED' && metrics.vpd !== undefined
+  const liveVPD = isWaitingForUsb
+    ? '--'
+    : connectionStatus === 'CONNECTED' && metrics.vpd !== undefined
       ? metrics.vpd.toFixed(2)
       : (selectedFacility?.metrics.vpd ?? 1.15).toFixed(2);
-  const liveCO2 = metrics.co2 !== undefined ? Math.round(metrics.co2) : 780;
-  const liveVWC =
-    connectionStatus === 'CONNECTED' && metrics.vwc !== undefined
+  const liveCO2 = isWaitingForUsb ? '--' : metrics.co2 !== undefined ? Math.round(metrics.co2) : 780;
+  const liveVWC = isWaitingForUsb
+    ? '--'
+    : connectionStatus === 'CONNECTED' && metrics.vwc !== undefined
       ? metrics.vwc.toFixed(1)
       : (selectedFacility?.metrics.vwc ?? 64.5).toFixed(1);
-  const livePoreEC =
-    metrics.rootzone_pore_ec !== undefined
+  const livePoreEC = isWaitingForUsb
+    ? '--'
+    : metrics.rootzone_pore_ec !== undefined
       ? metrics.rootzone_pore_ec.toFixed(2)
       : (rawEC + 0.25).toFixed(2);
 
   const isThresholdLocked =
+    !isWaitingForUsb &&
     alarmLimits.autoLockout &&
     (selectedController?.status === 'ATTENTION' ||
       (rawEC > 0 && (rawEC < alarmLimits.ecLow || rawEC > alarmLimits.ecHigh)) ||
@@ -969,70 +999,70 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     ? ['90d', '60d', '30d', 'Today']
                     : ['12m', '8m', '4m', 'Now'];
           return (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-              <div style={{ minWidth: 0, flex: '1 1 150px' }}>
-                <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D', letterSpacing: '0.03em' }}>TRENDS & LINK HEALTH</div>
-                <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
-              </div>
-              <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
-                {getTimeFilterLabel(trendsTimeframe)}
-              </span>
-            </div>
-
-            {[
-              { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
-              { title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', vals: trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
-              { title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', vals: trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
-            ].map((ch) => (
-              <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px', overflow: 'hidden' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
-                  <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{ch.title}</span>
-                  <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
+            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                <div style={{ minWidth: 0, flex: '1 1 150px' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D', letterSpacing: '0.03em' }}>TRENDS & LINK HEALTH</div>
+                  <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#111827', margin: 0 }}>{selectedFarm.name}</h3>
                 </div>
-                <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '2px' }}>{ch.band}</div>
-                <WebTrendChart values={ch.vals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={trendLabels} />
+                <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', paddingTop: '4px', flexShrink: 0 }}>
+                  {getTimeFilterLabel(trendsTimeframe)}
+                </span>
               </div>
-            ))}
 
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Activity size={14} color="#15803D" /> IntelliLink Port Connections
-              </div>
-              <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Attached devices by USB/Inline port (IP hidden inside Config)</div>
-              {gateways.filter((g) => g.farmId === selectedFarm.id || gateways.length <= 1).map((gw) => {
-                const farmObj = farms.find((f) => f.id === gw.farmId) || selectedFarm;
-                const links = farmObj.structures.flatMap((st) =>
-                  ensureControllers(st).map((c, idx) => ({
-                    structId: st.id,
-                    structName: st.name.split('·')[0].trim(),
-                    ctrlKey: c.id || c.serial,
-                    serial: c.serial,
-                    port: idx === 0 ? 'USB-1' : `USB-${idx + 1}`,
-                  }))
-                );
-                return (
-                  <div key={gw.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <div style={{ fontWeight: 800, color: '#111827' }}>{gw.name} ({gw.id})</div>
-                    {links.map((lk) => (
-                      <div
-                        key={lk.ctrlKey}
-                        onClick={() => {
-                          setSelectedFarmId(farmObj.id);
-                          setSelectedFacilityId(lk.structId);
-                          setExpandedCtrlId(lk.ctrlKey);
-                          navigateTo('controllers');
-                        }}
-                        style={{ color: '#15803D', fontWeight: 700, paddingLeft: '8px', borderLeft: '2px solid #15803D', cursor: 'pointer' }}
-                      >
-                        └─ {lk.port} ──▶ {lk.serial} ({lk.structName}) · Inspect ›
-                      </div>
-                    ))}
+              {[
+                { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
+                { title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', vals: trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
+                { title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', vals: trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
+              ].map((ch) => (
+                <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
+                    <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{ch.title}</span>
+                    <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
                   </div>
-                );
-              })}
+                  <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '2px' }}>{ch.band}</div>
+                  <WebTrendChart values={ch.vals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={trendLabels} />
+                </div>
+              ))}
+
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Activity size={14} color="#15803D" /> IntelliLink Port Connections
+                </div>
+                <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Attached devices by USB/Inline port (IP hidden inside Config)</div>
+                {gateways.filter((g) => g.farmId === selectedFarm.id || gateways.length <= 1).map((gw) => {
+                  const farmObj = farms.find((f) => f.id === gw.farmId) || selectedFarm;
+                  const links = farmObj.structures.flatMap((st) =>
+                    ensureControllers(st).map((c, idx) => ({
+                      structId: st.id,
+                      structName: st.name.split('·')[0].trim(),
+                      ctrlKey: c.id || c.serial,
+                      serial: c.serial,
+                      port: idx === 0 ? 'USB-1' : `USB-${idx + 1}`,
+                    }))
+                  );
+                  return (
+                    <div key={gw.id} style={{ border: '1px solid #E5E7EB', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '8px', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <div style={{ fontWeight: 800, color: '#111827' }}>{gw.name} ({gw.id})</div>
+                      {links.map((lk) => (
+                        <div
+                          key={lk.ctrlKey}
+                          onClick={() => {
+                            setSelectedFarmId(farmObj.id);
+                            setSelectedFacilityId(lk.structId);
+                            setExpandedCtrlId(lk.ctrlKey);
+                            navigateTo('controllers');
+                          }}
+                          style={{ color: '#15803D', fontWeight: 700, paddingLeft: '8px', borderLeft: '2px solid #15803D', cursor: 'pointer' }}
+                        >
+                          └─ {lk.port} ──▶ {lk.serial} ({lk.structName}) · Inspect ›
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
           );
         })()}
 
@@ -1638,18 +1668,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                               prev.map((f) =>
                                 f.id === selectedFarm.id
                                   ? {
-                                      ...f,
-                                      structures: f.structures.map((st) =>
-                                        st.id === struct.id
-                                          ? {
-                                              ...st,
-                                              name: draftFacName.trim(),
-                                              crop: cropsList[0] || st.crop,
-                                              crops: cropsList.length > 0 ? cropsList : st.crops,
-                                            }
-                                          : st
-                                      ),
-                                    }
+                                    ...f,
+                                    structures: f.structures.map((st) =>
+                                      st.id === struct.id
+                                        ? {
+                                          ...st,
+                                          name: draftFacName.trim(),
+                                          crop: cropsList[0] || st.crop,
+                                          crops: cropsList.length > 0 ? cropsList : st.crops,
+                                        }
+                                        : st
+                                    ),
+                                  }
                                   : f
                               )
                             );
@@ -1760,7 +1790,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                           <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#111827' }}>IntelliLink · IL-PI-01</span>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                             <button
-                              onClick={() => setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: `Re-scanned ${ctrl.serial} · probes nominal` }, ...prev])}
+                              onClick={async () => {
+                                if (onScanGateway && routeMode !== 'DEMO') {
+                                  const res = await onScanGateway();
+                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: res.ok ? 'OK' : 'WARN', msg: `${ctrl.serial}: ${res.message}` }, ...prev]);
+                                } else {
+                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: `Demo scan ${ctrl.serial}` }, ...prev]);
+                                }
+                              }}
                               style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '2px 6px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
                             >
                               <RefreshCw size={10} /> Re-scan Pi
@@ -2129,13 +2166,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             <div style={{ textAlign: 'center', fontSize: '10px', color: '#6B7280' }}>Last command: {lastDoseMsg}</div>
 
             <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '6px 0 0 0' }}>
-              Sensor Readings ({controllerSensors.length})
+              Sensor Readings ({isWaitingForUsb ? '0 USB' : controllerSensors.length})
             </h4>
+
+            {isWaitingForUsb && (
+              <div style={{ backgroundColor: '#FFFBEB', border: '1px solid #F59E0B', borderRadius: '10px', padding: '10px', fontSize: '11px', color: '#92400E', fontWeight: 700 }}>
+                Pi Connected ({gatewayTelemetry?.gatewayId}) · Waiting for IntelliDose / IntelliClimate USB cable (0 probes attached)
+              </div>
+            )}
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
               <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6B7280', marginBottom: '2px' }}>PLANT FOOD STRENGTH (EC)</div>
-              <div style={{ fontSize: '10px', color: '#15803D', fontWeight: 700, marginBottom: '4px' }}>
-                {rawEC < 1.2 ? 'Light Feed · Add nutrients if flowering' : rawEC > 2.6 ? 'Too Strong · Dilute with fresh water' : 'Balanced · Healthy food mix'}
+              <div style={{ fontSize: '10px', color: isWaitingForUsb ? '#B45309' : '#15803D', fontWeight: 700, marginBottom: '4px' }}>
+                {isWaitingForUsb
+                  ? `Standby (${liveECDisplay} mS) · Waiting for USB probe`
+                  : rawEC < 1.2
+                    ? 'Light Feed · Add nutrients if flowering'
+                    : rawEC > 2.6
+                      ? 'Too Strong · Dilute with fresh water'
+                      : 'Balanced · Healthy food mix'}
               </div>
               <EcGauge ec={rawEC} target={targetEC} lowLimit={1.4} highLimit={2.4} statusColor="green" />
             </div>
@@ -2144,25 +2193,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
                 <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Droplet size={12} color="#0284C7" /> Water Balance (pH)</div>
                 <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{livePH}</div>
-                <div style={{ fontSize: '9.5px', color: '#0284C7', fontWeight: 700 }}>
-                  {Number(livePH) < 5.4 ? 'Too Acidic' : Number(livePH) > 6.4 ? 'High · Needs pH Down' : 'Balanced · Roots drinking well'}
+                <div style={{ fontSize: '9.5px', color: isWaitingForUsb ? '#92400E' : '#0284C7', fontWeight: 700 }}>
+                  {isWaitingForUsb ? 'No pH probe on USB' : Number(livePH) < 5.4 ? 'Too Acidic' : Number(livePH) > 6.4 ? 'High · Needs pH Down' : 'Balanced · Roots drinking well'}
                 </div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
                 <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Thermometer size={12} color="#D97706" /> Water Temp</div>
-                <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{liveWaterTemp}°C</div>
-                <div style={{ fontSize: '9.5px', color: '#475569', fontWeight: 600 }}>Keep 18–22°C for oxygen</div>
+                <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveWaterTemp}°C`}</div>
+                <div style={{ fontSize: '9.5px', color: '#475569', fontWeight: 600 }}>{isWaitingForUsb ? 'No tank temp sensor' : 'Keep 18–22°C for oxygen'}</div>
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>AIR TEMP</div>
-                <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{liveTemp}°C</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveTemp}°C`}</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>LEAF DRINK (VPD)</div>
-                <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{liveVPD} kPa</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveVPD} kPa`}</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>CO2</div>
@@ -2172,9 +2221,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
               <div style={{ fontSize: '10px', color: '#6B7280', fontWeight: 700 }}>ROOT WETNESS (VWC)</div>
-              <div style={{ fontSize: '28px', fontWeight: 900, fontFamily: 'monospace' }}>{liveVWC}%</div>
+              <div style={{ fontSize: '28px', fontWeight: 900, fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveVWC}%`}</div>
               <div style={{ fontSize: '10.5px', color: '#15803D', fontWeight: 600 }}>
-                {Number(liveVWC) < 35 ? 'Dry Root Zone · Water soon' : 'Ideal Moisture'} · Pore Water EC: {livePoreEC} mS
+                {isWaitingForUsb ? 'Waiting for USB probe · Pore EC: --' : `${Number(liveVWC) < 35 ? 'Dry Root Zone · Water soon' : 'Ideal Moisture'} · Pore Water EC: ${livePoreEC} mS`}
               </div>
             </div>
 
@@ -2366,8 +2415,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showTechLink ? 'Hide' : 'Show'}</span>
               </div>
               {showTechLink && (
-                <div style={{ marginTop: '8px', fontSize: '11px', color: '#6B7280' }}>
-                  Edge Status: {connectionStatus}. Standalone APK enforces HTTPS/Private LAN TLS policy.
+                <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div>
+                    Route: <strong>{routeMode}</strong> · Status: <strong>{connectionStatus}</strong>
+                    {activeHttpBase ? ` · ${activeHttpBase}` : ''}
+                  </div>
+                  {gatewayTelemetry && (
+                    <div style={{ fontFamily: 'monospace', fontSize: '10.5px', color: '#0F172A' }}>
+                      {gatewayTelemetry.gatewayId} · CPU {gatewayTelemetry.cpuTempC ?? '--'}°C · SCADA ({gatewayTelemetry.scadaClients}) · Mobile ({gatewayTelemetry.mobileClients})
+                    </div>
+                  )}
+                  {onPingGateway && routeMode !== 'DEMO' && (
+                    <button
+                      type="button"
+                      onClick={() => onPingGateway()}
+                      style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid #15803D', backgroundColor: '#F0FDF4', color: '#15803D', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Ping Pi Gateway Now
+                    </button>
+                  )}
                 </div>
               )}
             </div>
