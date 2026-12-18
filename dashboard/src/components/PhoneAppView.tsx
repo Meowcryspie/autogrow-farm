@@ -28,6 +28,8 @@ import {
   ChevronDown,
   Cpu,
   Info,
+  Folder,
+  FolderOpen,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
 import type { GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
@@ -455,12 +457,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setActiveScreen(FALLBACK_PARENTS[activeScreen] ?? 'farms');
   }, [activeScreen, isDeepScreen, navHistory]);
 
+  const [ctrlDetailTab, setCtrlDetailTab] = useState<'sensors' | 'controls'>('sensors');
+  const ctrlSwipeRef = useRef<{ x: number; y: number } | null>(null);
+
   useEffect(() => {
     setShowAddFacForm(false);
     setShowYieldCalc(false);
     setShowFilterModal(false);
     setShowYieldAiRecipes(false);
     setShowDeviceLinkSheet(false);
+    setCtrlDetailTab('sensors');
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
 
@@ -511,7 +517,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [ctrlCropDrafts, setCtrlCropDrafts] = useState<Record<string, string>>({});
   const [ctrlCropSaved, setCtrlCropSaved] = useState<Record<string, boolean>>({});
   const [ctrlCropErrors, setCtrlCropErrors] = useState<Record<string, string>>({});
-  const [newTaskDraft, setNewTaskDraft] = useState('');
+  const [busFoldersOpen, setBusFoldersOpen] = useState<Record<string, boolean>>({});
+  const [busScannedAt, setBusScannedAt] = useState<Record<string, string>>({});
   const [showDeviceLinkSheet, setShowDeviceLinkSheet] = useState(false);
   const [showPairGwModal, setShowPairGwModal] = useState(false);
   const [gwPairInput, setGwPairInput] = useState('');
@@ -525,10 +532,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [gatewayLogs, setGatewayLogs] = useState([
     { id: 'gl-1', pi: 'IL-PI-01', ts: '08:42', level: 'OK', msg: 'TLS heartbeat OK · polling serial channels' },
     { id: 'gl-2', pi: 'IL-PI-01', ts: '08:39', level: 'WARN', msg: 'Inline-1 threshold lockout triggered' },
-  ]);
-  const [siteTasks, setSiteTasks] = useState([
-    { id: 'st-1', title: 'Calibrate Glass pH Electrode (4.0/7.0)', due: 'Due in 3 days', done: false },
-    { id: 'st-2', title: 'Top up Nutrient Stock Tank A', due: 'Completed 07:30', done: true },
   ]);
   const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
   const [alarmSubTab, setAlarmSubTab] = useState<'active' | 'history'>('active');
@@ -1917,8 +1920,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                           <div style={{ fontSize: '14px', fontWeight: 800, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {gw.name}
                           </div>
-                          <div style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#475569', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {gw.id} · {gw.ip} · {gwDevices.length} {gwDevices.length === 1 ? 'Device' : 'Devices'}
+                          <div style={{ fontSize: '10.5px', color: '#475569', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {gwDevices.length} {gwDevices.length === 1 ? 'Connected Device' : 'Connected Devices'}
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
@@ -2042,34 +2045,136 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       </div>
                     )}
 
-                    {isInfoOpen && (
+                    {isInfoOpen && (() => {
+                      const isFolderOpen = busFoldersOpen[gw.id] ?? true;
+                      const scanStamp = busScannedAt[gw.id];
+                      const detectedUsb =
+                        gatewayTelemetry && gatewayTelemetry.gatewayId.toLowerCase() === gw.id.toLowerCase()
+                          ? (gatewayTelemetry.usbDevices || []).filter(
+                              (u) =>
+                                !gwDevices.some(
+                                  (c) =>
+                                    u.serial.toLowerCase() === c.serial.toLowerCase() ||
+                                    u.port.toLowerCase() === (c.wifiSSID || '').toLowerCase()
+                                )
+                            )
+                          : [];
+                      return (
                       <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        <div style={{ backgroundColor: '#0F172A', borderRadius: '8px', border: '1px solid #334155', padding: '10px', color: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ fontSize: '11.5px', fontWeight: 800 }}>Link Info · {gw.id}</span>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (onScanGateway && routeMode !== 'DEMO') {
-                                  const res = await onScanGateway();
-                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: 'Now', level: res.ok ? 'OK' : 'WARN', msg: res.message }, ...prev]);
-                                } else {
-                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: 'Now', level: 'OK', msg: `Demo USB scan on ${gw.id}` }, ...prev]);
-                                }
-                              }}
-                              style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '5px', border: 'none', backgroundColor: '#15803D', fontSize: '10px', fontWeight: 800, color: '#FFFFFF', cursor: 'pointer' }}
-                            >
-                              <RefreshCw size={10} /> Scan USB
-                            </button>
+                        <div style={{ backgroundColor: '#0F172A', borderRadius: '10px', border: '1px solid #334155', padding: '11px', color: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <Wifi size={13} color="#34D399" />
+                            <span style={{ fontSize: '12px', fontWeight: 800 }}>Link Information</span>
                           </div>
-                          <div style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#CBD5E1' }}>
-                            Endpoint: {gw.ip}
+                          <div style={{ backgroundColor: '#1E293B', borderRadius: '7px', border: '1px solid #334155', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '10.5px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                              <span style={{ color: '#94A3B8', fontWeight: 700 }}>Device Name</span>
+                              <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#F8FAFC' }}>{gw.id}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                              <span style={{ color: '#94A3B8', fontWeight: 700 }}>Endpoint IP</span>
+                              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#34D399' }}>http://{gw.ip}:8080</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                              <span style={{ color: '#94A3B8', fontWeight: 700 }}>Model</span>
+                              <span style={{ color: '#CBD5E1', fontWeight: 600 }}>Raspberry Pi 4B · USB/Modbus Bridge</span>
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nowTs = new Date().toTimeString().slice(0, 8);
+                              setBusScannedAt((prev) => ({ ...prev, [gw.id]: nowTs }));
+                              setBusFoldersOpen((prev) => ({ ...prev, [gw.id]: true }));
+                              if (onScanGateway && routeMode !== 'DEMO') {
+                                const res = await onScanGateway();
+                                setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: nowTs, level: res.ok ? 'OK' : 'WARN', msg: res.message }, ...prev]);
+                              } else {
+                                setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: nowTs, level: 'OK', msg: `USB / RS-485 bus scan completed on ${gw.id}` }, ...prev]);
+                              }
+                            }}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '7px 10px', borderRadius: '7px', border: 'none', backgroundColor: '#15803D', fontSize: '11px', fontWeight: 800, color: '#FFFFFF', cursor: 'pointer' }}
+                          >
+                            <RefreshCw size={11} /> Scan USB Bus
+                          </button>
+                        </div>
+
+                        <div style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #CBD5E1', padding: '9px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                          <div
+                            onClick={() => setBusFoldersOpen((prev) => ({ ...prev, [gw.id]: !isFolderOpen }))}
+                            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                              {isFolderOpen ? <FolderOpen size={15} color="#15803D" /> : <Folder size={15} color="#475569" />}
+                              <div>
+                                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0F172A' }}>
+                                  Connected Devices ({gwDevices.length + detectedUsb.length})
+                                </div>
+                                <div style={{ fontSize: '9.5px', color: '#64748B' }}>
+                                  {scanStamp ? `USB Bus Scanned @ ${scanStamp}` : 'USB / RS-485 Bus Folder'}
+                                </div>
+                              </div>
+                            </div>
+                            <ChevronDown size={13} color="#475569" style={{ transform: `rotate(${isFolderOpen ? '180deg' : '0deg'})` }} />
+                          </div>
+
+                          {isFolderOpen && (
+                            <div style={{ marginLeft: '6px', paddingLeft: '9px', borderLeft: '2px solid #CBD5E1', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                              {gwDevices.length === 0 && detectedUsb.length === 0 ? (
+                                <div style={{ fontSize: '10.5px', color: '#64748B' }}>Folder empty — plug controller and tap Scan USB Bus.</div>
+                              ) : (
+                                <>
+                                  {gwDevices.map((dev) => {
+                                    const dk = dev.id || dev.serial;
+                                    const dAttn = dev.status === 'ATTENTION' || unconfiguredSerials.includes(dev.serial);
+                                    return (
+                                      <div
+                                        key={`fld-${dk}`}
+                                        onClick={() => {
+                                          setSelectedControllerKey(dk);
+                                          navigateTo('controller_detail');
+                                        }}
+                                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', padding: '6px 8px', borderRadius: '7px', border: '1px solid #E2E8F0', backgroundColor: '#F8FAFC', cursor: 'pointer' }}
+                                      >
+                                        <div style={{ minWidth: 0, flex: 1 }}>
+                                          <div style={{ fontSize: '11px', fontWeight: 800, color: '#0F172A' }}>
+                                            └ USB · {dev.model}
+                                          </div>
+                                          <div style={{ fontSize: '9.5px', fontFamily: 'monospace', color: '#64748B' }}>
+                                            {dev.serial}
+                                          </div>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                          {scanStamp && (
+                                            <span style={{ fontSize: '9px', fontWeight: 800, backgroundColor: '#EFF6FF', color: '#1D4ED8', padding: '2px 5px', borderRadius: '999px' }}>VERIFIED</span>
+                                          )}
+                                          <span style={{ fontSize: '9px', fontWeight: 800, backgroundColor: dAttn ? '#FEF3C7' : '#DCFCE7', color: dAttn ? '#B45309' : '#15803D', padding: '2px 5px', borderRadius: '999px' }}>
+                                            {dAttn ? 'ATTENTION' : 'ONLINE'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                  {detectedUsb.map((u) => (
+                                    <div key={`usb-${u.serial}-${u.port}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', padding: '6px 8px', borderRadius: '7px', border: '1px solid #6EE7B7', backgroundColor: '#ECFDF5' }}>
+                                      <div style={{ minWidth: 0, flex: 1 }}>
+                                        <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#065F46' }}>└ {u.port} · {u.model}</div>
+                                        <div style={{ fontSize: '9.5px', fontFamily: 'monospace', color: '#047857' }}>{u.serial} · {u.status}</div>
+                                      </div>
+                                      <button type="button" onClick={() => navigateTo('link_controller')} style={{ backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', borderRadius: '5px', fontSize: '9.5px', fontWeight: 800, padding: '3px 7px', cursor: 'pointer', flexShrink: 0 }}>
+                                        NEW · Link ›
+                                      </button>
+                                    </div>
+                                  ))}
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {gwLogs.length > 0 && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#374151' }}>Connection Log</div>
+                            <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#374151' }}>Connection Log ({gw.id})</div>
                             {gwLogs.map((l) => (
                               <div key={l.id} style={{ fontSize: '10px', paddingLeft: '6px', borderLeft: `2px solid ${l.level === 'WARN' ? '#D97706' : '#15803D'}`, color: '#334155' }}>
                                 <strong>{l.ts}</strong> — {l.msg}
@@ -2077,43 +2182,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                             ))}
                           </div>
                         )}
-
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                          <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#111827' }}>Link & Facility Tasks</div>
-                          {siteTasks.map((t) => (
-                            <div
-                              key={t.id}
-                              onClick={() => setSiteTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
-                              style={{ fontSize: '11px', color: t.done ? '#9CA3AF' : '#111827', textDecoration: t.done ? 'line-through' : 'none', cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
-                            >
-                              <span>{t.done ? '☑' : '☐'} {t.title}</span>
-                              <span style={{ fontSize: '9.5px', color: '#6B7280' }}>{t.due}</span>
-                            </div>
-                          ))}
-                          <div style={{ display: 'flex', gap: '5px', marginTop: '2px' }}>
-                            <input
-                              type="text"
-                              value={newTaskDraft}
-                              onChange={(e) => setNewTaskDraft(e.target.value)}
-                              placeholder={`Add task for ${gw.id}...`}
-                              style={{ flex: 1, padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11px' }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const t = newTaskDraft.trim();
-                                if (t.length < 3) return;
-                                setSiteTasks((prev) => [{ id: `st-${Date.now()}`, title: t, due: 'Today', done: false }, ...prev]);
-                                setNewTaskDraft('');
-                              }}
-                              style={{ padding: '5px 9px', borderRadius: '6px', border: 'none', backgroundColor: '#111827', color: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
-                            >
-                              + Task
-                            </button>
-                          </div>
-                        </div>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -2360,6 +2431,92 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             )}
 
+            {/* Swipe Tabs Below Stat Card (Sensor Readings First <-> Controls & Dosing) */}
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '11px', border: '1px solid #CBD5E1', padding: '4px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => setCtrlDetailTab('sensors')}
+                  style={{
+                    flex: 1,
+                    padding: '7px 6px',
+                    borderRadius: '7px',
+                    border: 'none',
+                    borderBottom: ctrlDetailTab === 'sensors' ? '2px solid #34D399' : '2px solid transparent',
+                    backgroundColor: ctrlDetailTab === 'sensors' ? '#0F172A' : '#F8FAFC',
+                    color: ctrlDetailTab === 'sensors' ? '#FFFFFF' : '#475569',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Sensor Readings ({isWaitingForUsb ? '0 USB' : controllerSensors.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCtrlDetailTab('controls')}
+                  style={{
+                    flex: 1,
+                    padding: '7px 6px',
+                    borderRadius: '7px',
+                    border: 'none',
+                    borderBottom: ctrlDetailTab === 'controls' ? '2px solid #34D399' : '2px solid transparent',
+                    backgroundColor: ctrlDetailTab === 'controls' ? '#0F172A' : '#F8FAFC',
+                    color: ctrlDetailTab === 'controls' ? '#FFFFFF' : '#475569',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Controls & Dosing
+                </button>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', paddingBottom: '1px' }}>
+                <span style={{ width: ctrlDetailTab === 'sensors' ? '14px' : '5px', height: '3px', borderRadius: '2px', backgroundColor: ctrlDetailTab === 'sensors' ? '#15803D' : '#CBD5E1' }} />
+                <span style={{ fontSize: '9.5px', fontWeight: 700, color: '#64748B' }}>← Swipe left / right →</span>
+                <span style={{ width: ctrlDetailTab === 'controls' ? '14px' : '5px', height: '3px', borderRadius: '2px', backgroundColor: ctrlDetailTab === 'controls' ? '#15803D' : '#CBD5E1' }} />
+              </div>
+            </div>
+
+            <div
+              data-testid="scada-ctrl-swipe-pane"
+              onPointerDown={(e) => {
+                ctrlSwipeRef.current = { x: e.clientX, y: e.clientY };
+              }}
+              onPointerUp={(e) => {
+                const start = ctrlSwipeRef.current;
+                ctrlSwipeRef.current = null;
+                if (!start) return;
+                const dx = e.clientX - start.x;
+                const dy = e.clientY - start.y;
+                if (Math.abs(dx) > 34 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                  if (dx < 0) setCtrlDetailTab('controls');
+                  else setCtrlDetailTab('sensors');
+                }
+              }}
+              onTouchStart={(e) => {
+                e.stopPropagation();
+                const t = e.touches[0];
+                if (t) ctrlSwipeRef.current = { x: t.clientX, y: t.clientY };
+              }}
+              onTouchEnd={(e) => {
+                e.stopPropagation();
+                const start = ctrlSwipeRef.current;
+                ctrlSwipeRef.current = null;
+                if (!start) return;
+                const t = e.changedTouches[0];
+                if (!t) return;
+                const dx = t.clientX - start.x;
+                const dy = t.clientY - start.y;
+                if (Math.abs(dx) > 34 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                  if (dx < 0) setCtrlDetailTab('controls');
+                  else setCtrlDetailTab('sensors');
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '12px', touchAction: 'pan-y' }}
+            >
+              {ctrlDetailTab === 'controls' && (
+                <>
             <div>
               <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>Controller & Dosing Controls</h4>
               <div style={{ fontSize: '11px', color: '#6B7280' }}>Auto = feeds itself safely · Off = locks all pumps</div>
@@ -2460,8 +2617,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               })}
             </div>
             <div style={{ textAlign: 'center', fontSize: '10px', color: '#6B7280' }}>Last command: {lastDoseMsg}</div>
+                </>
+              )}
 
-            <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '6px 0 0 0' }}>
+              {ctrlDetailTab === 'sensors' && (
+                <>
+            <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>
               Sensor Readings ({isWaitingForUsb ? '0 USB' : controllerSensors.length})
             </h4>
 
@@ -2534,6 +2695,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 </div>
               </div>
             ))}
+                </>
+              )}
+            </div>
           </div>
         )}
 
