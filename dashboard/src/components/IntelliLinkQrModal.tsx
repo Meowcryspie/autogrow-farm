@@ -34,7 +34,7 @@ export const IntelliLinkQrModal: React.FC<IntelliLinkQrModalProps> = ({
     initialMdnsHost || `${defaultId}.local`
   );
   const [lanUrl, setLanUrl] = useState(
-    initialLanUrl || 'http://10.60.23.236:8080'
+    initialLanUrl || 'http://10.60.23.237:8080'
   );
   const [cloudUrl, setCloudUrl] = useState(initialCloudUrl || '');
   const [setupApSsid, setSetupApSsid] = useState(
@@ -49,7 +49,7 @@ export const IntelliLinkQrModal: React.FC<IntelliLinkQrModalProps> = ({
     setGatewayId(id);
     setHardwareUid(initialHardwareUid || '258b62dce9fdef989d52817c9d29ad3d');
     setMdnsHost(initialMdnsHost || `${id}.local`);
-    setLanUrl(initialLanUrl || 'http://10.60.23.236:8080');
+    setLanUrl(initialLanUrl || 'http://10.60.23.237:8080');
     setCloudUrl(initialCloudUrl || '');
     setSetupApSsid(initialSetupApSsid || `IntelliLink-Setup-${id.slice(-3)}`);
   }, [isOpen, initialGatewayId, initialHardwareUid, initialMdnsHost, initialLanUrl, initialCloudUrl, initialSetupApSsid]);

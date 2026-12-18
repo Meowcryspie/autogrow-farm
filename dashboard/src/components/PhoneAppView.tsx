@@ -2873,7 +2873,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowTechLink((v) => !v)}>
                 <span style={{ fontSize: '12px', fontWeight: 700, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <ShieldCheck size={14} /> Advanced · Site Technician Server Link
+                  <ShieldCheck size={14} /> IntelliLink Pi Connection
                 </span>
                 <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showTechLink ? 'Hide' : 'Show'}</span>
               </div>
@@ -3013,7 +3013,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       )}
 
       {showPairGwModal && selectedFacility && (() => {
-        const DEMO_PI_QR = 'AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.236:8080';
+        const TEST_PI_IP = '10.60.23.237';
         const verifyAndPairGateway = async (rawSource: string) => {
           const raw = rawSource.trim();
           if (!raw) {
@@ -3067,7 +3067,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   id: resolvedGwId,
                   name: `IntelliLink ${resolvedGwId}`,
                   farmId: selectedFarm.id,
-                  ip: ip || '10.60.23.236',
+                  ip: ip || '10.60.23.237',
                   facilityIds: [selectedFacility.id],
                   online: true,
                 },
@@ -3112,7 +3112,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               type="text"
               value={gwPairInput}
               onChange={(e) => setGwPairInput(e.target.value)}
-              placeholder="e.g. 10.60.23.236 or AG-GW|id=intellilink-qcil0321061|..."
+              placeholder="e.g. 10.60.23.237 or AG-GW|id=intellilink-qcil0321061|..."
               style={{ padding: '8px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontFamily: 'monospace' }}
             />
             {gwPairError && (
@@ -3132,12 +3132,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               type="button"
               disabled={gwPairLoading}
               onClick={() => {
-                setGwPairInput(DEMO_PI_QR);
-                void verifyAndPairGateway(DEMO_PI_QR);
+                setGwPairInput(TEST_PI_IP);
+                setGwPairError(null);
               }}
               style={{ padding: '9px', borderRadius: '10px', backgroundColor: '#F0FDF4', color: '#15803D', border: '1px solid #15803D', fontWeight: 800, fontSize: '11.5px', cursor: 'pointer' }}
             >
-              {gwPairLoading ? 'Checking Pi Connection...' : 'Load Demo Pi QR'}
+              Fill Test Pi IP (10.60.23.237)
             </button>
           </div>
         </div>

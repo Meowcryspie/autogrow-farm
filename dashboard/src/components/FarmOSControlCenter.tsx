@@ -135,14 +135,14 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   // IntelliLink Gateway Link Modal, QR Sticker Modal & Live Action Feedback
   const [isGatewayModalOpen, setIsGatewayModalOpen] = useState<boolean>(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
-  const [draftLanUrl, setDraftLanUrl] = useState<string>(lanUrl || 'http://10.60.23.236:8080');
+  const [draftLanUrl, setDraftLanUrl] = useState<string>(lanUrl || 'http://10.60.23.237:8080');
   const [draftCloudUrl, setDraftCloudUrl] = useState<string>(cloudUrl || '');
   const [draftGwId, setDraftGwId] = useState<string>(selectedGatewayId || '');
   const [gatewayActionMsg, setGatewayActionMsg] = useState<string | null>(null);
   const [discoveryNotice, setDiscoveryNotice] = useState<string | null>(null);
 
   const openGatewayModal = () => {
-    setDraftLanUrl(lanUrl || 'http://10.60.23.236:8080');
+    setDraftLanUrl(lanUrl || 'http://10.60.23.237:8080');
     setDraftCloudUrl(cloudUrl || '');
     setDraftGwId(selectedGatewayId || gatewayTelemetry?.gatewayId || '');
     setDiscoveryNotice(null);
@@ -1631,7 +1631,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                 data-testid="gateway-lan-input"
                 value={draftLanUrl}
                 onChange={(e) => setDraftLanUrl(e.target.value)}
-                placeholder="http://10.60.23.236:8080"
+                placeholder="http://10.60.23.237:8080"
                 style={{ width: '100%', padding: '8px 10px', border: '1px solid #CBD5E1', borderRadius: '6px', fontSize: '12.5px', fontFamily: 'monospace' }}
               />
             </div>
@@ -1651,10 +1651,10 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button
                 type="button"
-                onClick={() => setDraftLanUrl('http://10.60.23.236:8080')}
+                onClick={() => setDraftLanUrl('http://10.60.23.237:8080')}
                 style={{ padding: '5px 8px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
               >
-                Use Pi 10.60.23.236:8080
+                Use Pi 10.60.23.237:8080
               </button>
               {onDiscoverGateways && (
                 <button
@@ -1732,7 +1732,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
         initialGatewayId={gatewayTelemetry?.gatewayId || selectedGatewayId || 'intellilink-qcil0321061'}
         initialHardwareUid={gatewayTelemetry?.hardwareUid || '258b62dce9fdef989d52817c9d29ad3d'}
         initialMdnsHost={gatewayTelemetry?.mdnsHost || `${gatewayTelemetry?.gatewayId || selectedGatewayId || 'intellilink-qcil0321061'}.local`}
-        initialLanUrl={gatewayTelemetry?.lanUrl || lanUrl || 'http://10.60.23.236:8080'}
+        initialLanUrl={gatewayTelemetry?.lanUrl || lanUrl || 'http://10.60.23.237:8080'}
         initialCloudUrl={cloudUrl}
         initialWifiSsid={gatewayTelemetry?.wifiSsid}
       />
