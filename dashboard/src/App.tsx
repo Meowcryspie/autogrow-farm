@@ -17,9 +17,13 @@ export default function App() {
     activeHttpBase,
     lanUrl,
     cloudUrl,
+    selectedGatewayId,
+    discoveredGateways,
     linkNotice,
     gatewayTelemetry,
     configureGateways,
+    discoverGateways,
+    selectDiscoveredGateway,
     resetToDemo,
     scanUsbBus,
     sendPing,
@@ -43,6 +47,11 @@ export default function App() {
     return () => window.removeEventListener('resize', checkWidth);
   }, []);
 
+  const withGatewayUrl = (path: string) => {
+    const q = routeMode === 'CLOUD_RELAY' && selectedGatewayId ? `?gatewayId=${encodeURIComponent(selectedGatewayId)}` : '';
+    return `${activeHttpBase}${path}${q}`;
+  };
+
   // Trigger manual actuator override with UUID, expiry, and bounded duration
   const handleTriggerCommand = async (actuatorId: string, durationSec: number): Promise<boolean> => {
     if (routeMode === 'DEMO' || !activeHttpBase) {
@@ -62,7 +71,7 @@ export default function App() {
     };
 
     try {
-      const res = await fetch(`${activeHttpBase}/api/commands`, {
+      const res = await fetch(withGatewayUrl('/api/commands'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -80,7 +89,7 @@ export default function App() {
       return;
     }
     try {
-      await fetch(`${activeHttpBase}/api/alarms/${encodeURIComponent(alarmId)}/ack`, { method: 'POST' });
+      await fetch(withGatewayUrl(`/api/alarms/${encodeURIComponent(alarmId)}/ack`), { method: 'POST' });
     } catch (e) {
       console.error('[Ack Alarm Failed]', e);
     }
@@ -92,7 +101,7 @@ export default function App() {
       return;
     }
     try {
-      await fetch(`${activeHttpBase}/api/setpoints`, {
+      await fetch(withGatewayUrl('/api/setpoints'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newSetpoint)
@@ -197,9 +206,13 @@ export default function App() {
           activeHttpBase={activeHttpBase}
           lanUrl={lanUrl}
           cloudUrl={cloudUrl}
+          selectedGatewayId={selectedGatewayId}
+          discoveredGateways={discoveredGateways}
           linkNotice={linkNotice}
           gatewayTelemetry={gatewayTelemetry}
           onConfigureGateways={configureGateways}
+          onDiscoverGateways={discoverGateways}
+          onSelectDiscoveredGateway={selectDiscoveredGateway}
           onResetToDemo={resetToDemo}
           onScanUsbBus={scanUsbBus}
           onSendPing={sendPing}

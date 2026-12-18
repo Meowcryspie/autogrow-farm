@@ -10,9 +10,31 @@ export interface GatewayPeerClient {
   connected_at: string;
 }
 
+export interface DiscoveredGateway {
+  gatewayId: string;
+  hardwareUid?: string;
+  lanIp?: string;
+  lanUrl?: string;
+  mdnsHost?: string;
+  mdnsUrl?: string;
+  wifiSsid?: string;
+  wifiRssiDbm?: number | null;
+  cpuTempC?: number | null;
+  controllerAttached: boolean;
+  usbDevices: Array<{ port: string; model: string; serial: string; status: string }>;
+  piRelayOnline: boolean;
+  lastPiIngestAt?: number;
+}
+
 export interface GatewayHardwareTelemetry {
   gatewayId: string;
   hardwareUid: string;
+  lanIp?: string;
+  lanUrl?: string;
+  mdnsHost?: string;
+  mdnsUrl?: string;
+  wifiSsid?: string;
+  wifiRssiDbm?: number | null;
   cpuTempC: number | null;
   memFreeMb: number | null;
   uptimeSeconds: number;
@@ -48,9 +70,13 @@ export interface LiveTelemetryState {
   activeHttpBase: string;
   lanUrl: string;
   cloudUrl: string;
+  selectedGatewayId: string;
+  discoveredGateways: DiscoveredGateway[];
   linkNotice: string | null;
   gatewayTelemetry: GatewayHardwareTelemetry | null;
-  configureGateways: (lanUrl: string, cloudUrl: string) => Promise<void>;
+  configureGateways: (lanUrl: string, cloudUrl: string, gatewayId?: string) => Promise<void>;
+  discoverGateways: (cloudBaseOverride?: string) => Promise<{ ok: boolean; gateways: DiscoveredGateway[]; error?: string }>;
+  selectDiscoveredGateway: (gw: DiscoveredGateway) => Promise<void>;
   resetToDemo: () => void;
   scanUsbBus: () => Promise<{ ok: boolean; message: string }>;
   sendPing: (message?: string) => Promise<boolean>;
@@ -59,6 +85,7 @@ export interface LiveTelemetryState {
 
 const STORAGE_LAN_KEY = 'autogrow_scada_lan_url';
 const STORAGE_CLOUD_KEY = 'autogrow_scada_cloud_url';
+const STORAGE_GW_KEY = 'autogrow_scada_gateway_id';
 
 function normalizeHttpUrl(raw: string): string {
   const clean = raw.trim().replace(/\/+$/, '');
@@ -72,18 +99,29 @@ function normalizeHttpUrl(raw: string): string {
   }
 }
 
-function toWsUrl(httpBase: string): string {
+function toWsUrl(httpBase: string, gatewayId?: string): string {
   const parsed = new URL(httpBase);
   const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${wsProto}//${parsed.host}/ws?client=scada`;
+  const gwQ = gatewayId ? `&gatewayId=${encodeURIComponent(gatewayId)}` : '';
+  return `${wsProto}//${parsed.host}/ws?client=scada${gwQ}`;
 }
 
-function loadStoredUrl(key: string): string {
+function withGatewayQuery(url: string, routeMode: GatewayRouteMode, gatewayId?: string): string {
+  if (routeMode !== 'CLOUD_RELAY' || !gatewayId) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}gatewayId=${encodeURIComponent(gatewayId)}`;
+}
+
+function loadStoredString(key: string): string {
   try {
-    return normalizeHttpUrl(localStorage.getItem(key) || '');
+    return (localStorage.getItem(key) || '').trim();
   } catch {
     return '';
   }
+}
+
+function loadStoredUrl(key: string): string {
+  return normalizeHttpUrl(loadStoredString(key));
 }
 
 function saveStoredUrl(key: string, val: string): void {
@@ -95,11 +133,12 @@ function saveStoredUrl(key: string, val: string): void {
   }
 }
 
-async function probeEdgeHealth(httpBase: string, timeoutMs: number): Promise<boolean> {
+async function probeEdgeHealth(httpBase: string, timeoutMs: number, gatewayId?: string): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${httpBase}/api/status`, { signal: controller.signal });
+    const q = gatewayId ? `?gatewayId=${encodeURIComponent(gatewayId)}` : '';
+    const res = await fetch(`${httpBase}/api/status${q}`, { signal: controller.signal });
     return res.ok;
   } catch {
     return false;
@@ -111,6 +150,10 @@ async function probeEdgeHealth(httpBase: string, timeoutMs: number): Promise<boo
 export function useFarmWebSocket(): LiveTelemetryState {
   const [lanUrl, setLanUrl] = useState<string>(() => loadStoredUrl(STORAGE_LAN_KEY));
   const [cloudUrl, setCloudUrl] = useState<string>(() => loadStoredUrl(STORAGE_CLOUD_KEY));
+  const [selectedGatewayId, setSelectedGatewayId] = useState<string>(() =>
+    loadStoredString(STORAGE_GW_KEY)
+  );
+  const [discoveredGateways, setDiscoveredGateways] = useState<DiscoveredGateway[]>([]);
   const [activeHttpBase, setActiveHttpBase] = useState<string>('');
   const [routeMode, setRouteMode] = useState<GatewayRouteMode>('DEMO');
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
@@ -165,8 +208,53 @@ export function useFarmWebSocket(): LiveTelemetryState {
     }
   }, []);
 
+  const discoverGateways = useCallback(
+    async (
+      cloudBaseOverride?: string
+    ): Promise<{ ok: boolean; gateways: DiscoveredGateway[]; error?: string }> => {
+      const targetCloud = normalizeHttpUrl(cloudBaseOverride ?? cloudUrl);
+      if (!targetCloud) {
+        return {
+          ok: false,
+          gateways: [],
+          error: 'Enter an Off-Site Cloud Server / Relay URL first (e.g. http://127.0.0.1:8090).',
+        };
+      }
+      try {
+        const res = await fetch(`${targetCloud}/api/gateways`);
+        if (!res.ok) {
+          return { ok: false, gateways: [], error: `Cloud Relay returned HTTP ${res.status}` };
+        }
+        const json = await res.json();
+        const rows = Array.isArray(json?.gateways) ? json.gateways : [];
+        const mapped: DiscoveredGateway[] = rows
+          .filter((r: any) => typeof r?.gateway_id === 'string' && r.gateway_id.trim())
+          .map((r: any) => ({
+            gatewayId: String(r.gateway_id).trim(),
+            hardwareUid: typeof r.hardware_uid === 'string' ? r.hardware_uid : undefined,
+            lanIp: typeof r.lan_ip === 'string' ? r.lan_ip : undefined,
+            lanUrl: typeof r.lan_url === 'string' ? r.lan_url : undefined,
+            mdnsHost: typeof r.mdns_host === 'string' ? r.mdns_host : undefined,
+            mdnsUrl: typeof r.mdns_url === 'string' ? r.mdns_url : undefined,
+            wifiSsid: typeof r.wifi_ssid === 'string' ? r.wifi_ssid : undefined,
+            wifiRssiDbm: typeof r.wifi_rssi_dbm === 'number' ? r.wifi_rssi_dbm : null,
+            cpuTempC: typeof r.cpu_temp_c === 'number' ? r.cpu_temp_c : null,
+            controllerAttached: Boolean(r.controller_attached),
+            usbDevices: Array.isArray(r.usb_devices) ? r.usb_devices : [],
+            piRelayOnline: Boolean(r.pi_relay_online),
+            lastPiIngestAt: typeof r.last_pi_ingest_at === 'number' ? r.last_pi_ingest_at : undefined,
+          }));
+        setDiscoveredGateways(mapped);
+        return { ok: true, gateways: mapped };
+      } catch {
+        return { ok: false, gateways: [], error: `Cloud Relay unreachable at ${targetCloud}` };
+      }
+    },
+    [cloudUrl]
+  );
+
   const connectLoop = useCallback(
-    async (lan: string, cloud: string) => {
+    async (lan: string, cloud: string, gwId: string) => {
       cleanupTransport();
       const myGen = ++generationRef.current;
 
@@ -236,7 +324,7 @@ export function useFarmWebSocket(): LiveTelemetryState {
         if (isHttpsOrigin && cloud.startsWith('http://')) {
           notice = 'HTTPS browser requires https:// for Cloud Server URL.';
         } else {
-          const okCloud = await probeEdgeHealth(cloud, 1500);
+          const okCloud = await probeEdgeHealth(cloud, 1500, gwId || undefined);
           if (generationRef.current !== myGen) return;
           if (okCloud) {
             chosenBase = cloud;
@@ -253,7 +341,7 @@ export function useFarmWebSocket(): LiveTelemetryState {
         setLinkNotice(notice || `Gateway unreachable at ${lan || cloud}. Retrying...`);
         setTelemetry((prev) => ({ ...prev, connectionStatus: 'OFFLINE' }));
         reconnectRef.current = setTimeout(() => {
-          connectLoop(lan, cloud);
+          connectLoop(lan, cloud, gwId);
         }, 3000);
         return;
       }
@@ -262,9 +350,12 @@ export function useFarmWebSocket(): LiveTelemetryState {
       setActiveHttpBase(chosenBase);
       setLinkNotice(notice);
       setTelemetry((prev) => ({ ...prev, connectionStatus: 'CONNECTING' }));
+      if (cloud) {
+        void discoverGateways(cloud);
+      }
 
       try {
-        const ws = new WebSocket(toWsUrl(chosenBase));
+        const ws = new WebSocket(toWsUrl(chosenBase, chosenMode === 'CLOUD_RELAY' ? gwId : undefined));
         wsRef.current = ws;
 
         ws.onopen = () => {
@@ -288,6 +379,12 @@ export function useFarmWebSocket(): LiveTelemetryState {
               setGatewayTelemetry({
                 gatewayId: String(data.gateway_id || 'intellilink-pi'),
                 hardwareUid: String(data.hardware_uid || ''),
+                lanIp: typeof data.lan_ip === 'string' ? data.lan_ip : undefined,
+                lanUrl: typeof data.lan_url === 'string' ? data.lan_url : undefined,
+                mdnsHost: typeof data.mdns_host === 'string' ? data.mdns_host : undefined,
+                mdnsUrl: typeof data.mdns_url === 'string' ? data.mdns_url : undefined,
+                wifiSsid: typeof data.wifi_ssid === 'string' ? data.wifi_ssid : undefined,
+                wifiRssiDbm: typeof data.wifi_rssi_dbm === 'number' ? data.wifi_rssi_dbm : null,
                 cpuTempC: typeof data.cpu_temp_c === 'number' ? data.cpu_temp_c : null,
                 memFreeMb: typeof data.mem_free_mb === 'number' ? data.mem_free_mb : null,
                 uptimeSeconds: typeof data.uptime_seconds === 'number' ? data.uptime_seconds : 0,
@@ -314,7 +411,7 @@ export function useFarmWebSocket(): LiveTelemetryState {
           if (generationRef.current !== myGen) return;
           setTelemetry((prev) => ({ ...prev, connectionStatus: 'OFFLINE' }));
           reconnectRef.current = setTimeout(() => {
-            connectLoop(lan, cloud);
+            connectLoop(lan, cloud, gwId);
           }, 3000);
         };
 
@@ -329,31 +426,44 @@ export function useFarmWebSocket(): LiveTelemetryState {
         setTelemetry((prev) => ({ ...prev, connectionStatus: 'OFFLINE' }));
       }
     },
-    [cleanupTransport]
+    [cleanupTransport, discoverGateways]
   );
 
   useEffect(() => {
-    connectLoop(lanUrl, cloudUrl);
+    connectLoop(lanUrl, cloudUrl, selectedGatewayId);
     return () => {
       generationRef.current += 1;
       cleanupTransport();
     };
-  }, [lanUrl, cloudUrl, connectLoop, cleanupTransport]);
+  }, [lanUrl, cloudUrl, selectedGatewayId, connectLoop, cleanupTransport]);
 
-  const configureGateways = useCallback(async (nextLanRaw: string, nextCloudRaw: string) => {
+  const configureGateways = useCallback(async (nextLanRaw: string, nextCloudRaw: string, nextGwId?: string) => {
     const cleanLan = normalizeHttpUrl(nextLanRaw);
     const cleanCloud = normalizeHttpUrl(nextCloudRaw);
+    const cleanGw = (nextGwId ?? selectedGatewayId).trim();
     saveStoredUrl(STORAGE_LAN_KEY, cleanLan);
     saveStoredUrl(STORAGE_CLOUD_KEY, cleanCloud);
+    saveStoredUrl(STORAGE_GW_KEY, cleanGw);
     setLanUrl(cleanLan);
     setCloudUrl(cleanCloud);
+    if (nextGwId !== undefined) setSelectedGatewayId(cleanGw);
+  }, [selectedGatewayId]);
+
+  const selectDiscoveredGateway = useCallback(async (gw: DiscoveredGateway) => {
+    const targetLan = normalizeHttpUrl(gw.lanUrl || gw.mdnsUrl || '');
+    saveStoredUrl(STORAGE_GW_KEY, gw.gatewayId);
+    if (targetLan) saveStoredUrl(STORAGE_LAN_KEY, targetLan);
+    setSelectedGatewayId(gw.gatewayId);
+    if (targetLan) setLanUrl(targetLan);
   }, []);
 
   const resetToDemo = useCallback(() => {
     saveStoredUrl(STORAGE_LAN_KEY, '');
     saveStoredUrl(STORAGE_CLOUD_KEY, '');
+    saveStoredUrl(STORAGE_GW_KEY, '');
     setLanUrl('');
     setCloudUrl('');
+    setSelectedGatewayId('');
   }, []);
 
   const scanUsbBus = useCallback(async () => {
@@ -361,7 +471,8 @@ export function useFarmWebSocket(): LiveTelemetryState {
       return { ok: false, message: 'Connect to a Pi Gateway first to scan physical USB ports.' };
     }
     try {
-      const res = await fetch(`${activeHttpBase}/api/gateway/scan`, { method: 'POST' });
+      const target = withGatewayQuery(`${activeHttpBase}/api/gateway/scan`, routeMode, selectedGatewayId);
+      const res = await fetch(target, { method: 'POST' });
       if (!res.ok) return { ok: false, message: `Scan failed (HTTP ${res.status})` };
       const json = await res.json();
       const count = Array.isArray(json.devices) ? json.devices.length : 0;
@@ -372,13 +483,14 @@ export function useFarmWebSocket(): LiveTelemetryState {
     } catch {
       return { ok: false, message: 'Gateway unreachable during USB scan' };
     }
-  }, [activeHttpBase, routeMode]);
+  }, [activeHttpBase, routeMode, selectedGatewayId]);
 
   const sendPing = useCallback(
     async (message?: string) => {
       if (!activeHttpBase || routeMode === 'DEMO') return false;
       try {
-        const res = await fetch(`${activeHttpBase}/api/proto/ping`, {
+        const target = withGatewayQuery(`${activeHttpBase}/api/proto/ping`, routeMode, selectedGatewayId);
+        const res = await fetch(target, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ source: 'web-scada', message: message || 'Ping from Laptop Web SCADA' })
@@ -388,13 +500,14 @@ export function useFarmWebSocket(): LiveTelemetryState {
         return false;
       }
     },
-    [activeHttpBase, routeMode]
+    [activeHttpBase, routeMode, selectedGatewayId]
   );
 
   const emitTestAlarm = useCallback(async () => {
     if (!activeHttpBase || routeMode === 'DEMO') return false;
     try {
-      const res = await fetch(`${activeHttpBase}/api/proto/test-alarm`, {
+      const target = withGatewayQuery(`${activeHttpBase}/api/proto/test-alarm`, routeMode, selectedGatewayId);
+      const res = await fetch(target, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ severity: 'INFO', message: 'Test Alert sent from Web SCADA -> Pi -> Mobile' })
@@ -403,7 +516,7 @@ export function useFarmWebSocket(): LiveTelemetryState {
     } catch {
       return false;
     }
-  }, [activeHttpBase, routeMode]);
+  }, [activeHttpBase, routeMode, selectedGatewayId]);
 
   return {
     ...telemetry,
@@ -411,9 +524,13 @@ export function useFarmWebSocket(): LiveTelemetryState {
     activeHttpBase,
     lanUrl,
     cloudUrl,
+    selectedGatewayId,
+    discoveredGateways,
     linkNotice,
     gatewayTelemetry,
     configureGateways,
+    discoverGateways,
+    selectDiscoveredGateway,
     resetToDemo,
     scanUsbBus,
     sendPing,

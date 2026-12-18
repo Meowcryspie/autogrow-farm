@@ -1,15 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Search, 
-  Bell, 
-  Smartphone, 
-  Activity, 
-  Cpu, 
-  ChevronRight, 
+import {
+  Search,
+  Bell,
+  Smartphone,
+  Activity,
+  Cpu,
+  ChevronRight,
   ChevronLeft,
   ChevronDown,
   Check,
-  Sparkles, 
+  Sparkles,
   TrendingUp,
   Sliders,
   Plus,
@@ -25,7 +25,8 @@ import { DoseSuggestions } from './DoseSuggestions';
 import { ActuatorMatrix } from './ActuatorMatrix';
 import { AlarmsFeed } from './AlarmsFeed';
 import type { ZoneSetpoint, ActuatorState, AlarmEvent } from '@autogrow/shared';
-import type { GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
+import { IntelliLinkQrModal } from './IntelliLinkQrModal';
+import type { DiscoveredGateway, GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
 
 interface FarmOSControlCenterProps {
   farms?: FarmLocationData[];
@@ -41,9 +42,13 @@ interface FarmOSControlCenterProps {
   activeHttpBase?: string;
   lanUrl?: string;
   cloudUrl?: string;
+  selectedGatewayId?: string;
+  discoveredGateways?: DiscoveredGateway[];
   linkNotice?: string | null;
   gatewayTelemetry?: GatewayHardwareTelemetry | null;
-  onConfigureGateways?: (lanUrl: string, cloudUrl: string) => Promise<void>;
+  onConfigureGateways?: (lanUrl: string, cloudUrl: string, gatewayId?: string) => Promise<void>;
+  onDiscoverGateways?: (cloudBaseOverride?: string) => Promise<{ ok: boolean; gateways: DiscoveredGateway[]; error?: string }>;
+  onSelectDiscoveredGateway?: (gw: DiscoveredGateway) => Promise<void>;
   onResetToDemo?: () => void;
   onScanUsbBus?: () => Promise<{ ok: boolean; message: string }>;
   onSendPing?: (message?: string) => Promise<boolean>;
@@ -69,9 +74,13 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   activeHttpBase = '',
   lanUrl = '',
   cloudUrl = '',
+  selectedGatewayId = '',
+  discoveredGateways = [],
   linkNotice = null,
   gatewayTelemetry = null,
   onConfigureGateways,
+  onDiscoverGateways,
+  onSelectDiscoveredGateway,
   onResetToDemo,
   onScanUsbBus,
   onSendPing,
@@ -123,25 +132,45 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   const [deleteConfirmChecked, setDeleteConfirmChecked] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // IntelliLink Gateway Link Modal & Live Action Feedback
+  // IntelliLink Gateway Link Modal, QR Sticker Modal & Live Action Feedback
   const [isGatewayModalOpen, setIsGatewayModalOpen] = useState<boolean>(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
   const [draftLanUrl, setDraftLanUrl] = useState<string>(lanUrl || 'http://10.60.23.236:8080');
   const [draftCloudUrl, setDraftCloudUrl] = useState<string>(cloudUrl || '');
+  const [draftGwId, setDraftGwId] = useState<string>(selectedGatewayId || '');
   const [gatewayActionMsg, setGatewayActionMsg] = useState<string | null>(null);
+  const [discoveryNotice, setDiscoveryNotice] = useState<string | null>(null);
 
   const openGatewayModal = () => {
     setDraftLanUrl(lanUrl || 'http://10.60.23.236:8080');
     setDraftCloudUrl(cloudUrl || '');
+    setDraftGwId(selectedGatewayId || gatewayTelemetry?.gatewayId || '');
+    setDiscoveryNotice(null);
     setIsGatewayModalOpen(true);
   };
 
   const handleSaveGatewayConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (onConfigureGateways) {
-      await onConfigureGateways(draftLanUrl, draftCloudUrl);
+      await onConfigureGateways(draftLanUrl, draftCloudUrl, draftGwId);
     }
     setIsGatewayModalOpen(false);
     showFarmToast('Gateway endpoints updated — connecting...');
+  };
+
+  const handleDiscoverModalClick = async () => {
+    if (!onDiscoverGateways) return;
+    setDiscoveryNotice('Querying Cloud Relay (/api/gateways)...');
+    const res = await onDiscoverGateways(draftCloudUrl || cloudUrl);
+    if (res.ok) {
+      setDiscoveryNotice(
+        res.gateways.length > 0
+          ? `Discovered ${res.gateways.length} IntelliLink unit(s) via Cloud Check-in.`
+          : 'Cloud Relay reachable, but 0 IntelliLink units checked in yet.'
+      );
+    } else {
+      setDiscoveryNotice(res.error || 'Discovery failed.');
+    }
   };
 
   const handleScanUsbClick = async () => {
@@ -347,7 +376,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#F8FAFC', color: '#0F172A', display: 'flex' }}>
-      
+
       {/* 1. Collapsible Left SCADA Management Sidebar */}
       <aside style={{
         width: isSidebarOpen ? '260px' : '64px',
@@ -574,7 +603,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
 
       {/* Main Content Area */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'hidden' }}>
-        
+
         {/* 2. Top Header Navigation Bar (Clean & Centered Search) */}
         <header style={{
           backgroundColor: '#FFFFFF',
@@ -950,15 +979,14 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                     fontFamily: 'monospace',
                     padding: '3px 8px',
                     borderRadius: '4px',
-                    border: `1px solid ${
-                      connectionStatus === 'OFFLINE'
-                        ? '#DC2626'
-                        : routeMode === 'CLOUD_RELAY'
-                          ? '#0284C7'
-                          : routeMode === 'DIRECT_LAN'
-                            ? '#10B981'
-                            : '#475569'
-                    }`,
+                    border: `1px solid ${connectionStatus === 'OFFLINE'
+                      ? '#DC2626'
+                      : routeMode === 'CLOUD_RELAY'
+                        ? '#0284C7'
+                        : routeMode === 'DIRECT_LAN'
+                          ? '#10B981'
+                          : '#475569'
+                      }`,
                     color:
                       connectionStatus === 'OFFLINE'
                         ? '#FCA5A5'
@@ -981,10 +1009,49 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
 
                 {routeMode !== 'DEMO' && gatewayTelemetry && (
                   <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#CBD5E1' }}>
-                    {gatewayTelemetry.gatewayId} · CPU {gatewayTelemetry.cpuTempC ?? '--'}°C · Up {formatUptime(gatewayTelemetry.osUptimeSeconds)} · RAM {gatewayTelemetry.memFreeMb ?? '--'} MB
+                    {gatewayTelemetry.gatewayId}
+                    {gatewayTelemetry.wifiSsid ? ` · Wi-Fi ${gatewayTelemetry.wifiSsid}${gatewayTelemetry.wifiRssiDbm != null ? ` (${gatewayTelemetry.wifiRssiDbm} dBm)` : ''}` : ''}
+                    {gatewayTelemetry.lanUrl ? ` · ${gatewayTelemetry.lanUrl}` : ''}
+                    {` · CPU ${gatewayTelemetry.cpuTempC ?? '--'}°C · Up ${formatUptime(gatewayTelemetry.osUptimeSeconds)} · RAM ${gatewayTelemetry.memFreeMb ?? '--'} MB`}
                   </span>
                 )}
               </div>
+
+              {discoveredGateways && discoveredGateways.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '10px', fontFamily: 'monospace', color: '#64748B', fontWeight: 700 }}>
+                    FLEET GATEWAYS:
+                  </span>
+                  {discoveredGateways.map((gw) => {
+                    const isActiveGw =
+                      (gatewayTelemetry?.gatewayId && gw.gatewayId === gatewayTelemetry.gatewayId) ||
+                      (selectedGatewayId && gw.gatewayId === selectedGatewayId);
+                    return (
+                      <button
+                        key={gw.gatewayId}
+                        type="button"
+                        data-testid={`switch-gateway-${gw.gatewayId}`}
+                        onClick={() => {
+                          if (onSelectDiscoveredGateway) void onSelectDiscoveredGateway(gw);
+                        }}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          border: `1px solid ${isActiveGw ? '#10B981' : '#334155'}`,
+                          backgroundColor: isActiveGw ? '#064E3B' : '#1E293B',
+                          color: isActiveGw ? '#34D399' : '#CBD5E1',
+                          fontSize: '10px',
+                          fontFamily: 'monospace',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {gw.gatewayId} ({gw.lanIp || 'cloud'})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'monospace', color: '#94A3B8' }}>
                 <span>
@@ -1061,6 +1128,14 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
               )}
               <button
                 type="button"
+                data-testid="scada-open-qr-sticker-btn"
+                onClick={() => setIsQrModalOpen(true)}
+                style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#F8FAFC', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                QR Sticker
+              </button>
+              <button
+                type="button"
                 onClick={openGatewayModal}
                 style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#15803D', border: '1px solid #10B981', color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
               >
@@ -1084,19 +1159,19 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                     prev.map((f) =>
                       f.id === farmId
                         ? {
-                            ...f,
-                            gridCols: cols,
-                            gridRows: rows,
-                            structures: updatedStructures,
-                            stats: {
-                              ...f.stats,
-                              totalAreaSqM: cols * rows * 40,
-                              activeControllers: updatedStructures.reduce(
-                                (sum, s) => sum + (s.controllers && s.controllers.length > 0 ? s.controllers.length : 1),
-                                0
-                              )
-                            }
+                          ...f,
+                          gridCols: cols,
+                          gridRows: rows,
+                          structures: updatedStructures,
+                          stats: {
+                            ...f.stats,
+                            totalAreaSqM: cols * rows * 40,
+                            activeControllers: updatedStructures.reduce(
+                              (sum, s) => sum + (s.controllers && s.controllers.length > 0 ? s.controllers.length : 1),
+                              0
+                            )
                           }
+                        }
                         : f
                     )
                   );
@@ -1581,6 +1656,16 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
               >
                 Use Pi 10.60.23.236:8080
               </button>
+              {onDiscoverGateways && (
+                <button
+                  type="button"
+                  data-testid="scada-discover-gateways-btn"
+                  onClick={handleDiscoverModalClick}
+                  style={{ padding: '5px 8px', borderRadius: '5px', border: '1px solid #0284C7', backgroundColor: '#F0F9FF', color: '#0369A1', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Auto-Discover via Cloud
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1592,6 +1677,44 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                 Disconnect (Demo Mode)
               </button>
             </div>
+            {discoveryNotice && (
+              <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#0369A1', backgroundColor: '#F0F9FF', padding: '6px 8px', borderRadius: '6px', border: '1px solid #BAE6FD' }}>
+                {discoveryNotice}
+              </div>
+            )}
+            {discoveredGateways && discoveredGateways.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '8px', backgroundColor: '#F8FAFC' }}>
+                <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#334155' }}>
+                  DISCOVERED INTELLILINK UNITS (CLICK TO AUTO-FILL)
+                </div>
+                {discoveredGateways.map((gw) => (
+                  <button
+                    key={gw.gatewayId}
+                    type="button"
+                    data-testid={`discovered-gw-${gw.gatewayId}`}
+                    onClick={() => {
+                      setDraftGwId(gw.gatewayId);
+                      if (gw.lanUrl) setDraftLanUrl(gw.lanUrl);
+                      else if (gw.mdnsUrl) setDraftLanUrl(gw.mdnsUrl);
+                    }}
+                    style={{
+                      textAlign: 'left',
+                      padding: '6px 8px',
+                      borderRadius: '5px',
+                      border: `1px solid ${draftGwId === gw.gatewayId ? '#15803D' : '#CBD5E1'}`,
+                      backgroundColor: draftGwId === gw.gatewayId ? '#F0FDF4' : '#FFFFFF',
+                      fontSize: '11px',
+                      fontFamily: 'monospace',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <strong>{gw.gatewayId}</strong> · {gw.lanUrl || gw.mdnsUrl || 'Cloud Relay Only'}
+                    {gw.wifiSsid ? ` · Wi-Fi ${gw.wifiSsid}` : ''}
+                    {gw.cpuTempC != null ? ` · ${gw.cpuTempC}°C` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               type="submit"
               data-testid="save-gateway-config-btn"
@@ -1602,6 +1725,17 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
           </form>
         </div>
       )}
+
+      <IntelliLinkQrModal
+        isOpen={isQrModalOpen}
+        onClose={() => setIsQrModalOpen(false)}
+        initialGatewayId={gatewayTelemetry?.gatewayId || selectedGatewayId || 'intellilink-qcil0321061'}
+        initialHardwareUid={gatewayTelemetry?.hardwareUid || '258b62dce9fdef989d52817c9d29ad3d'}
+        initialMdnsHost={gatewayTelemetry?.mdnsHost || `${gatewayTelemetry?.gatewayId || selectedGatewayId || 'intellilink-qcil0321061'}.local`}
+        initialLanUrl={gatewayTelemetry?.lanUrl || lanUrl || 'http://10.60.23.236:8080'}
+        initialCloudUrl={cloudUrl}
+        initialWifiSsid={gatewayTelemetry?.wifiSsid}
+      />
     </div>
   );
 };

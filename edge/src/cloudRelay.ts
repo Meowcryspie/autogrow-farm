@@ -20,9 +20,23 @@ interface QueuedCommand {
   expires_at: string;
 }
 
+interface GatewayOutbox {
+  commands: QueuedCommand[];
+  ackAlarms: string[];
+  setpoint: ZoneSetpoint | null;
+  scanRequested: boolean;
+  ping: { source: string; message: string } | null;
+}
+
 interface RelaySnapshot {
   gateway_id: string;
   hardware_uid?: string;
+  lan_ip?: string;
+  lan_url?: string;
+  mdns_host?: string;
+  mdns_url?: string;
+  wifi_ssid?: string;
+  wifi_rssi_dbm?: number | null;
   cpu_temp_c?: number | null;
   mem_free_mb?: number | null;
   uptime_seconds?: number;
@@ -48,24 +62,46 @@ const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 interface ClientMeta {
   id: string;
   role: 'scada' | 'mobile' | 'client';
+  gatewayId?: string;
   ip: string;
   connected_at: string;
 }
 
 const clientMetaMap = new Map<WebSocket, ClientMeta>();
-let latestPiSnapshot: RelaySnapshot | null = null;
-const pendingCommands: QueuedCommand[] = [];
-const pendingAlarmAcks: string[] = [];
-let pendingSetpoint: ZoneSetpoint | null = null;
-let pendingScanRequest = false;
-let pendingPing: { source: string; message: string } | null = null;
+const gatewaySnapshots = new Map<string, RelaySnapshot>();
+const gatewayOutboxes = new Map<string, GatewayOutbox>();
 
-function isPiConnected(): boolean {
-  if (!latestPiSnapshot) return false;
-  return Date.now() - Date.parse(latestPiSnapshot.last_pi_ingest_at) < 10000;
+function getOutbox(gatewayId: string): GatewayOutbox {
+  let box = gatewayOutboxes.get(gatewayId);
+  if (!box) {
+    box = { commands: [], ackAlarms: [], setpoint: null, scanRequested: false, ping: null };
+    gatewayOutboxes.set(gatewayId, box);
+  }
+  return box;
 }
 
-function buildRelayTick(reason: string): string {
+function resolveGatewayId(requested?: string): string | undefined {
+  if (requested && gatewaySnapshots.has(requested)) return requested;
+  let newestId: string | undefined;
+  let newestTs = 0;
+  for (const [gwId, snap] of gatewaySnapshots.entries()) {
+    const ts = Date.parse(snap.last_pi_ingest_at) || 0;
+    if (ts >= newestTs) {
+      newestTs = ts;
+      newestId = gwId;
+    }
+  }
+  return newestId || requested;
+}
+
+function isSnapshotOnline(snap?: RelaySnapshot | null): boolean {
+  if (!snap) return false;
+  return Date.now() - Date.parse(snap.last_pi_ingest_at) < 12000;
+}
+
+function buildRelayTick(reason: string, targetGatewayId?: string): string {
+  const gwId = resolveGatewayId(targetGatewayId);
+  const snap = gwId ? gatewaySnapshots.get(gwId) : undefined;
   let scadaClients = 0;
   let mobileClients = 0;
   const wsClients: ClientMeta[] = [];
@@ -82,37 +118,44 @@ function buildRelayTick(reason: string): string {
     type: 'TELEMETRY_TICK',
     reason,
     relay_mode: true,
-    pi_relay_online: isPiConnected(),
+    pi_relay_online: isSnapshotOnline(snap),
     farm_id: 'farm-akl-001',
     zone_id: 'zone-1',
-    gateway_id: latestPiSnapshot?.gateway_id || 'waiting-for-pi-uplink',
-    hardware_uid: latestPiSnapshot?.hardware_uid || '',
-    cpu_temp_c: latestPiSnapshot?.cpu_temp_c ?? null,
-    mem_free_mb: latestPiSnapshot?.mem_free_mb ?? null,
-    uptime_seconds: latestPiSnapshot?.uptime_seconds ?? 0,
-    os_uptime_seconds: latestPiSnapshot?.os_uptime_seconds ?? null,
-    hardware_attached: latestPiSnapshot?.hardware_attached ?? false,
-    usb_devices: latestPiSnapshot?.usb_devices ?? [],
-    last_usb_scan_at: latestPiSnapshot?.last_usb_scan_at,
+    gateway_id: snap?.gateway_id || gwId || 'waiting-for-pi-uplink',
+    hardware_uid: snap?.hardware_uid || '',
+    lan_ip: snap?.lan_ip || '',
+    lan_url: snap?.lan_url || '',
+    mdns_host: snap?.mdns_host || '',
+    mdns_url: snap?.mdns_url || '',
+    wifi_ssid: snap?.wifi_ssid || '',
+    wifi_rssi_dbm: snap?.wifi_rssi_dbm ?? null,
+    cpu_temp_c: snap?.cpu_temp_c ?? null,
+    mem_free_mb: snap?.mem_free_mb ?? null,
+    uptime_seconds: snap?.uptime_seconds ?? 0,
+    os_uptime_seconds: snap?.os_uptime_seconds ?? null,
+    hardware_attached: snap?.hardware_attached ?? false,
+    usb_devices: snap?.usb_devices ?? [],
+    last_usb_scan_at: snap?.last_usb_scan_at,
     connected_ws_clients: wsClients.length,
     scada_clients: scadaClients,
     mobile_clients: mobileClients,
     ws_clients: wsClients,
-    last_ping: latestPiSnapshot?.last_ping ?? null,
-    last_command: latestPiSnapshot?.last_command ?? null,
+    last_ping: snap?.last_ping ?? null,
+    last_command: snap?.last_command ?? null,
     timestamp: new Date().toISOString(),
     metrics: {},
-    actuators: latestPiSnapshot?.actuators ?? {},
-    active_alarms: latestPiSnapshot?.active_alarms ?? [],
-    setpoint: latestPiSnapshot?.setpoint ?? null
+    actuators: snap?.actuators ?? {},
+    active_alarms: snap?.active_alarms ?? [],
+    setpoint: snap?.setpoint ?? null
   });
 }
 
-function broadcastRelayTick(reason: string): void {
-  const payload = buildRelayTick(reason);
-  for (const client of wss.clients) {
+function broadcastRelayTick(reason: string, sourceGatewayId?: string): void {
+  for (const [client, meta] of clientMetaMap.entries()) {
     if (client.readyState === WebSocket.OPEN) {
-      client.send(payload);
+      if (!meta.gatewayId || !sourceGatewayId || meta.gatewayId === sourceGatewayId) {
+        client.send(buildRelayTick(reason, meta.gatewayId || sourceGatewayId));
+      }
     }
   }
 }
@@ -120,33 +163,51 @@ function broadcastRelayTick(reason: string): void {
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/ws', 'http://localhost');
   const rawRole = (url.searchParams.get('client') || 'client').toLowerCase();
+  const gatewayId = url.searchParams.get('gatewayId') || undefined;
   const role: ClientMeta['role'] =
     rawRole === 'scada' || rawRole === 'mobile' ? rawRole : 'client';
 
   clientMetaMap.set(ws, {
     id: Math.random().toString(36).slice(2, 10),
     role,
+    gatewayId,
     ip: req.socket.remoteAddress || 'unknown',
     connected_at: new Date().toISOString()
   });
 
-  ws.send(buildRelayTick('RELAY_WELCOME'));
-  broadcastRelayTick('RELAY_CLIENT_JOINED');
+  ws.send(buildRelayTick('RELAY_WELCOME', gatewayId));
+  broadcastRelayTick('RELAY_CLIENT_JOINED', gatewayId);
 
   ws.on('close', () => {
     clientMetaMap.delete(ws);
-    broadcastRelayTick('RELAY_CLIENT_LEFT');
+    broadcastRelayTick('RELAY_CLIENT_LEFT', gatewayId);
   });
 });
 
-/** Pi Gateway posts live state here every 2s and drains queued cloud commands. */
+/** Multi-gateway Pi Check-in + Telemetry Ingest (Auto IP Discovery + Command Drain). */
 app.post('/api/relay/ingest', (req, res) => {
   const b = req.body || {};
-  latestPiSnapshot = {
-    gateway_id: String(b.gateway_id || 'intellilink-pi'),
-    hardware_uid: b.hardware_uid ? String(b.hardware_uid) : undefined,
-    cpu_temp_c: typeof b.cpu_temp_c === 'number' ? b.cpu_temp_c : null,
-    mem_free_mb: typeof b.mem_free_mb === 'number' ? b.mem_free_mb : null,
+  const gwId = String(b.gateway_id || b.vitals?.gateway_id || 'intellilink-pi');
+  const lanIp = String(b.lan_ip || b.vitals?.lan_ip || '');
+  const port = Number(b.vitals?.port || 8080);
+
+  gatewaySnapshots.set(gwId, {
+    gateway_id: gwId,
+    hardware_uid: String(b.hardware_uid || b.vitals?.hardware_uid || ''),
+    lan_ip: lanIp,
+    lan_url: String(b.lan_url || b.vitals?.lan_url || (lanIp ? `http://${lanIp}:${port}` : '')),
+    mdns_host: String(b.mdns_host || b.vitals?.mdns_host || `${gwId}.local`),
+    mdns_url: String(b.mdns_url || b.vitals?.mdns_url || `http://${gwId}.local:${port}`),
+    wifi_ssid: String(b.wifi_ssid || b.vitals?.wifi_ssid || ''),
+    wifi_rssi_dbm: typeof (b.wifi_rssi_dbm ?? b.vitals?.wifi_rssi_dbm) === 'number'
+      ? (b.wifi_rssi_dbm ?? b.vitals?.wifi_rssi_dbm)
+      : null,
+    cpu_temp_c: typeof (b.cpu_temp_c ?? b.vitals?.cpu_temp_c) === 'number'
+      ? (b.cpu_temp_c ?? b.vitals?.cpu_temp_c)
+      : null,
+    mem_free_mb: typeof (b.mem_free_mb ?? b.vitals?.mem_free_mb) === 'number'
+      ? (b.mem_free_mb ?? b.vitals?.mem_free_mb)
+      : null,
     uptime_seconds: typeof b.uptime_seconds === 'number' ? b.uptime_seconds : 0,
     os_uptime_seconds: typeof b.os_uptime_seconds === 'number' ? b.os_uptime_seconds : null,
     hardware_attached: Boolean(b.hardware_attached),
@@ -158,50 +219,80 @@ app.post('/api/relay/ingest', (req, res) => {
     last_ping: b.last_ping || null,
     last_command: b.last_command || null,
     last_pi_ingest_at: new Date().toISOString()
-  };
+  });
 
+  const box = getOutbox(gwId);
   const out = {
-    commands: pendingCommands.splice(0, pendingCommands.length),
-    ack_alarms: pendingAlarmAcks.splice(0, pendingAlarmAcks.length),
-    setpoint: pendingSetpoint,
-    scan_requested: pendingScanRequest,
-    ping: pendingPing
+    commands: box.commands.splice(0, box.commands.length),
+    ack_alarms: box.ackAlarms.splice(0, box.ackAlarms.length),
+    setpoint: box.setpoint,
+    scan_requested: box.scanRequested,
+    ping: box.ping
   };
-  pendingSetpoint = null;
-  pendingScanRequest = false;
-  pendingPing = null;
+  box.setpoint = null;
+  box.scanRequested = false;
+  box.ping = null;
 
-  broadcastRelayTick('PI_RELAY_INGEST');
+  broadcastRelayTick('PI_RELAY_INGEST', gwId);
   res.json(out);
 });
 
-app.get('/api/status', (_req, res) => {
+/** Auto-Discovery Endpoint: returns every Pi gateway that checked in + its LAN URL. */
+app.get('/api/gateways', (_req, res) => {
+  const gateways = Array.from(gatewaySnapshots.values()).map((snap) => ({
+    gateway_id: snap.gateway_id,
+    hardware_uid: snap.hardware_uid || '',
+    lan_ip: snap.lan_ip || '',
+    lan_url: snap.lan_url || '',
+    mdns_host: snap.mdns_host || '',
+    mdns_url: snap.mdns_url || '',
+    wifi_ssid: snap.wifi_ssid || '',
+    wifi_rssi_dbm: snap.wifi_rssi_dbm ?? null,
+    cpu_temp_c: snap.cpu_temp_c ?? null,
+    controller_attached: snap.hardware_attached,
+    usb_devices: snap.usb_devices,
+    pi_relay_online: isSnapshotOnline(snap),
+    last_pi_ingest_at: snap.last_pi_ingest_at
+  }));
+  res.json({ gateways, timestamp: new Date().toISOString() });
+});
+
+app.get('/api/status', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined);
+  const snap = gwId ? gatewaySnapshots.get(gwId) : undefined;
   res.json({
-    status: isPiConnected() ? 'ONLINE' : 'WAITING_FOR_PI_UPLINK',
+    status: isSnapshotOnline(snap) ? 'ONLINE' : 'WAITING_FOR_PI_UPLINK',
     relay_mode: true,
-    pi_relay_online: isPiConnected(),
-    gateway_id: latestPiSnapshot?.gateway_id || 'waiting-for-pi-uplink',
-    hardware_uid: latestPiSnapshot?.hardware_uid || '',
-    cpu_temp_c: latestPiSnapshot?.cpu_temp_c ?? null,
-    mem_free_mb: latestPiSnapshot?.mem_free_mb ?? null,
-    os_uptime_seconds: latestPiSnapshot?.os_uptime_seconds ?? null,
-    uptime_seconds: latestPiSnapshot?.uptime_seconds ?? 0,
-    usb_devices: latestPiSnapshot?.usb_devices ?? [],
-    controller_attached: latestPiSnapshot?.hardware_attached ?? false,
+    pi_relay_online: isSnapshotOnline(snap),
+    gateway_id: snap?.gateway_id || gwId || 'waiting-for-pi-uplink',
+    hardware_uid: snap?.hardware_uid || '',
+    lan_ip: snap?.lan_ip || '',
+    lan_url: snap?.lan_url || '',
+    mdns_url: snap?.mdns_url || '',
+    wifi_ssid: snap?.wifi_ssid || '',
+    cpu_temp_c: snap?.cpu_temp_c ?? null,
+    mem_free_mb: snap?.mem_free_mb ?? null,
+    os_uptime_seconds: snap?.os_uptime_seconds ?? null,
+    uptime_seconds: snap?.uptime_seconds ?? 0,
+    usb_devices: snap?.usb_devices ?? [],
+    controller_attached: snap?.hardware_attached ?? false,
     connected_ws_clients: wss.clients.size,
     timestamp: new Date().toISOString()
   });
 });
 
-app.get('/api/telemetry/live', (_req, res) => {
+app.get('/api/telemetry/live', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined);
+  const snap = gwId ? gatewaySnapshots.get(gwId) : undefined;
   res.json({
     farm_id: 'farm-akl-001',
     zone_id: 'zone-1',
+    gateway_id: snap?.gateway_id || gwId || 'waiting-for-pi-uplink',
     relay_mode: true,
     readings: [],
-    actuators: latestPiSnapshot?.actuators ?? {},
-    alarms: latestPiSnapshot?.active_alarms ?? [],
-    setpoint: latestPiSnapshot?.setpoint ?? null
+    actuators: snap?.actuators ?? {},
+    alarms: snap?.active_alarms ?? [],
+    setpoint: snap?.setpoint ?? null
   });
 });
 
@@ -220,10 +311,17 @@ app.post('/api/commands', (req, res) => {
     res.status(400).json({ error: 'Invalid command payload' });
     return;
   }
-  pendingCommands.push(parsed.data);
+  const requestedGw = typeof req.body?.intelli_link_id === 'string'
+    ? req.body.intelli_link_id
+    : typeof req.query.gatewayId === 'string'
+      ? req.query.gatewayId
+      : undefined;
+  const gwId = resolveGatewayId(requestedGw) || 'intellilink-pi';
+  getOutbox(gwId).commands.push(parsed.data);
   res.json({
     success: true,
     queued_for_pi: true,
+    gateway_id: gwId,
     command_id: parsed.data.command_id,
     status: 'QUEUED_FOR_PI',
     actuator: parsed.data.actuator_id
@@ -231,8 +329,9 @@ app.post('/api/commands', (req, res) => {
 });
 
 app.post('/api/alarms/:id/ack', (req, res) => {
-  pendingAlarmAcks.push(req.params.id);
-  res.json({ success: true, queued_ack: req.params.id });
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined) || 'intellilink-pi';
+  getOutbox(gwId).ackAlarms.push(req.params.id);
+  res.json({ success: true, gateway_id: gwId, queued_ack: req.params.id });
 });
 
 app.post('/api/setpoints', (req, res) => {
@@ -241,27 +340,32 @@ app.post('/api/setpoints', (req, res) => {
     res.status(400).json({ error: 'Invalid setpoint payload' });
     return;
   }
-  pendingSetpoint = parsed.data;
-  res.json({ success: true, queued_setpoint: parsed.data });
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined) || 'intellilink-pi';
+  getOutbox(gwId).setpoint = parsed.data;
+  res.json({ success: true, gateway_id: gwId, queued_setpoint: parsed.data });
 });
 
-app.post('/api/gateway/scan', (_req, res) => {
-  pendingScanRequest = true;
+app.post('/api/gateway/scan', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined) || 'intellilink-pi';
+  const snap = gatewaySnapshots.get(gwId);
+  getOutbox(gwId).scanRequested = true;
   res.json({
-    gateway_id: latestPiSnapshot?.gateway_id || 'waiting-for-pi-uplink',
-    controller_attached: latestPiSnapshot?.hardware_attached ?? false,
-    devices: latestPiSnapshot?.usb_devices ?? [],
+    gateway_id: snap?.gateway_id || gwId,
+    controller_attached: snap?.hardware_attached ?? false,
+    devices: snap?.usb_devices ?? [],
     queued: true,
     scanned_at: new Date().toISOString()
   });
 });
 
 app.post('/api/proto/ping', (req, res) => {
-  pendingPing = {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined) || 'intellilink-pi';
+  const ping = {
     source: String(req.body?.source || 'cloud-client'),
     message: String(req.body?.message || 'Ping via Cloud Relay')
   };
-  res.json({ success: true, queued_ping: pendingPing });
+  getOutbox(gwId).ping = ping;
+  res.json({ success: true, gateway_id: gwId, queued_ping: ping });
 });
 
 setInterval(() => {
@@ -271,5 +375,5 @@ setInterval(() => {
 }, 2000);
 
 httpServer.listen(RELAY_PORT, '0.0.0.0', () => {
-  console.log(`[Autogrow Cloud Relay Simulator] Listening on http://0.0.0.0:${RELAY_PORT} (ws://0.0.0.0:${RELAY_PORT}/ws)`);
+  console.log(`[Autogrow Multi-Gateway Cloud Relay] Listening on http://0.0.0.0:${RELAY_PORT} (ws://0.0.0.0:${RELAY_PORT}/ws)`);
 });

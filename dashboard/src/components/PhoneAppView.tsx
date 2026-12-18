@@ -489,6 +489,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [linkPiId, setLinkPiId] = useState('IL-PI-01');
   const [linkPort, setLinkPort] = useState('USB-1');
   const [linkCrop, setLinkCrop] = useState('');
+  const [linkCropErr, setLinkCropErr] = useState<string | null>(null);
+  const [newQuickFacCrop, setNewQuickFacCrop] = useState('');
   const [selectedYieldSourceKey, setSelectedYieldSourceKey] = useState('');
 
   // Gateways & Trends/Logs/Tasks/Alarms History
@@ -851,6 +853,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     if (!selectedFacility) return;
     const cleanSerial = linkSerial.trim().toUpperCase();
     if (cleanSerial.length < 3) return;
+    const ctrlCrops = parseCropList(linkCrop);
+    if (isGrowStructureType(selectedFacility.type) && ctrlCrops.length === 0) {
+      setLinkCropErr('Select at least one crop registered under this facility.');
+      return;
+    }
+    setLinkCropErr(null);
     const newCtrlId = `${cleanSerial}-${Date.now().toString().slice(-3)}`;
     setFarms((prev) =>
       prev.map((farm) => {
@@ -858,24 +866,21 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         const updatedStructures = farm.structures.map((struct) => {
           if (struct.id !== selectedFacility.id) return struct;
           const ctrls = ensureControllers(struct);
-          const ctrlCrops = parseCropList(linkCrop);
           const assignedList =
             ctrlCrops.length > 0
               ? ctrlCrops
-              : struct.crops && struct.crops.length > 0
-                ? struct.crops
-                : struct.crop
-                  ? [struct.crop]
-                  : [];
+              : isGrowStructureType(struct.type)
+                ? []
+                : ['General Utility'];
           const nextCrops =
-            isGrowStructureType(struct.type) && assignedList.length > 0
-              ? Array.from(new Set([...(struct.crops || [struct.crop].filter(Boolean)), ...assignedList]))
+            isGrowStructureType(struct.type) && ctrlCrops.length > 0
+              ? Array.from(new Set([...(struct.crops || [struct.crop].filter(Boolean)), ...ctrlCrops]))
               : struct.crops;
           const newCtrl: AttachedController = {
             id: newCtrlId,
             model: linkModel,
             serial: cleanSerial,
-            crop: assignedList[0] || struct.crop,
+            crop: assignedList[0] || 'General Utility',
             crops: assignedList,
             firmware: 'v5.0-Rev3',
             wifiSSID: `${linkPiId} (${linkPort})`,
@@ -1889,11 +1894,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               {isGrowStructureType(selectedFacility.type) && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>
-                    Assigned Crop(s) (Tap to toggle 1 or many)
+                    Assigned Crop(s) from {selectedFacility.name} *
                   </div>
-                  {(selectedFacility.crops && selectedFacility.crops.length > 0) && (
+                  {(selectedFacility.crops && selectedFacility.crops.length > 0 ? selectedFacility.crops : [selectedFacility.crop].filter(Boolean)).length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                      {selectedFacility.crops.map((cName) => {
+                      {(selectedFacility.crops && selectedFacility.crops.length > 0
+                        ? selectedFacility.crops
+                        : [selectedFacility.crop].filter(Boolean)
+                      ).map((cName) => {
                         const sel = parseCropList(linkCrop).some((x) => x.toLowerCase() === cName.toLowerCase());
                         return (
                           <button
@@ -1905,31 +1913,74 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                                 ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
                                 : [...parts, cName];
                               setLinkCrop(next.join(', '));
+                              setLinkCropErr(null);
                             }}
                             style={{
-                              padding: '3px 7px',
+                              padding: '4px 8px',
                               borderRadius: '6px',
                               border: `1px solid ${sel ? '#15803D' : '#CBD5E1'}`,
                               backgroundColor: sel ? '#F0FDF4' : '#FFFFFF',
                               color: sel ? '#15803D' : '#374151',
-                              fontSize: '10px',
+                              fontSize: '10.5px',
                               fontWeight: 700,
                               cursor: 'pointer',
                             }}
                           >
-                            {cName.split('(')[0].trim()}
+                            {sel ? '✓ ' : '☐ '}
+                            {cName}
                           </button>
                         );
                       })}
                     </div>
+                  ) : null}
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    <input
+                      type="text"
+                      value={newQuickFacCrop}
+                      onChange={(e) => setNewQuickFacCrop(e.target.value)}
+                      placeholder="Register new crop under facility first..."
+                      style={{ flex: 1, padding: '6px 8px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '11px' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = newQuickFacCrop.trim();
+                        if (trimmed.length < 2) return;
+                        setFarms((prev) =>
+                          prev.map((farm) =>
+                            farm.id !== selectedFarm.id
+                              ? farm
+                              : {
+                                  ...farm,
+                                  structures: farm.structures.map((st) =>
+                                    st.id !== selectedFacility.id
+                                      ? st
+                                      : {
+                                          ...st,
+                                          crop: st.crop || trimmed,
+                                          crops: Array.from(new Set([...(st.crops || [st.crop].filter(Boolean)), trimmed])),
+                                        }
+                                  ),
+                                }
+                          )
+                        );
+                        const parts = parseCropList(linkCrop);
+                        if (!parts.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
+                          setLinkCrop([...parts, trimmed].join(', '));
+                        }
+                        setNewQuickFacCrop('');
+                        setLinkCropErr(null);
+                      }}
+                      style={{ padding: '6px 9px', borderRadius: '6px', border: 'none', backgroundColor: '#0F172A', color: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      + Register
+                    </button>
+                  </div>
+                  {linkCropErr && (
+                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#DC2626' }}>
+                      {linkCropErr}
+                    </div>
                   )}
-                  <input
-                    type="text"
-                    value={linkCrop}
-                    onChange={(e) => setLinkCrop(e.target.value)}
-                    placeholder={`Crop(s) (default: ${selectedFacility.crop})`}
-                    style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
-                  />
                 </div>
               )}
               <button type="submit" style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12.5px', cursor: 'pointer' }}>

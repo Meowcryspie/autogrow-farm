@@ -1,0 +1,13 @@
+[Unit]
+Description=Autogrow IntelliLink Wi-Fi Keepalive & Power-Save Watchdog
+After=network.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/bin/bash /home/pi/autogrow-farm-proto/wifi-watchdog.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

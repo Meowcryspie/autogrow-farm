@@ -21,6 +21,7 @@ import socket
 import socketserver
 import sqlite3
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -70,8 +71,91 @@ def parse_iso_epoch(raw_iso):
         return None
 
 
+def read_network_info():
+    """Discovers active LAN IPv4, mDNS .local host, Wi-Fi SSID and signal strength."""
+    lan_ip = ''
+    wifi_ssid = ''
+    wifi_rssi_dbm = None
+    mdns_host = '{}.local'.format(GATEWAY_ID)
+
+    try:
+        out = subprocess.check_output(['hostname', '-I'], timeout=2).decode('utf-8', errors='replace')
+        for token in out.split():
+            if '.' in token and not token.startswith('127.'):
+                lan_ip = token.strip()
+                break
+    except Exception:
+        pass
+
+    try:
+        wifi_ssid = subprocess.check_output(['iwgetid', '-r'], timeout=2).decode('utf-8', errors='replace').strip()
+    except Exception:
+        pass
+
+    try:
+        if os.path.isfile('/proc/net/wireless'):
+            with open('/proc/net/wireless', 'r') as fh:
+                for line in fh:
+                    if 'wlan0' in line:
+                        parts = line.split()
+                        if len(parts) >= 4:
+                            wifi_rssi_dbm = int(float(parts[3].rstrip('.')))
+    except Exception:
+        pass
+
+    return {
+        'lan_ip': lan_ip,
+        'lan_url': 'http://{}:{}'.format(lan_ip, PORT) if lan_ip else '',
+        'mdns_host': mdns_host,
+        'mdns_url': 'http://{}:{}'.format(mdns_host, PORT),
+        'port': PORT,
+        'wifi_ssid': wifi_ssid,
+        'wifi_rssi_dbm': wifi_rssi_dbm,
+    }
+
+
+def scan_wifi_networks():
+    """Safely scans nearby 2.4 GHz Wi-Fi SSIDs via iwlist wlan0 scan."""
+    networks = []
+    try:
+        raw = subprocess.check_output(
+            ['sudo', '-n', 'iwlist', 'wlan0', 'scan'],
+            timeout=8,
+            stderr=subprocess.STDOUT,
+        ).decode('utf-8', errors='replace')
+        current = {}
+        for line in raw.splitlines():
+            s = line.strip()
+            if s.startswith('Cell '):
+                if current.get('ssid'):
+                    networks.append(current)
+                current = {'ssid': '', 'signal_dbm': None, 'encrypted': False}
+            elif s.startswith('ESSID:'):
+                current['ssid'] = s[len('ESSID:'):].strip().strip('"')
+            elif 'Signal level=' in s:
+                try:
+                    sig_part = s.split('Signal level=')[1].split()[0]
+                    current['signal_dbm'] = int(sig_part)
+                except Exception:
+                    pass
+            elif 'Encryption key:on' in s:
+                current['encrypted'] = True
+        if current.get('ssid'):
+            networks.append(current)
+    except Exception:
+        pass
+
+    seen = set()
+    unique = []
+    for net in networks:
+        if net['ssid'] not in seen:
+            seen.add(net['ssid'])
+            unique.append(net)
+    return unique
+
+
 def read_pi_vitals():
-    """Reads live Linux host CPU temperature, memory, uptime, and gateway ID."""
+    """Reads live Linux host CPU temperature, memory, uptime, network, and gateway ID."""
     cpu_temp_c = None
     mem_free_mb = None
     mem_total_mb = None
@@ -114,6 +198,8 @@ def read_pi_vitals():
     except Exception:
         pass
 
+    net_info = read_network_info()
+
     return {
         'gateway_id': GATEWAY_ID,
         'hardware_uid': hardware_id,
@@ -123,6 +209,13 @@ def read_pi_vitals():
         'mem_total_mb': mem_total_mb,
         'os_uptime_seconds': os_uptime_sec,
         'service_uptime_seconds': int(time.time() - START_TIME),
+        'lan_ip': net_info['lan_ip'],
+        'lan_url': net_info['lan_url'],
+        'mdns_host': net_info['mdns_host'],
+        'mdns_url': net_info['mdns_url'],
+        'port': net_info['port'],
+        'wifi_ssid': net_info['wifi_ssid'],
+        'wifi_rssi_dbm': net_info['wifi_rssi_dbm'],
     }
 
 
@@ -658,6 +751,12 @@ class EdgeProtoRuntime(object):
             'gateway_id': vitals_copy['gateway_id'],
             'hardware_uid': vitals_copy['hardware_uid'],
             'hardware': vitals_copy['hardware_model'],
+            'lan_ip': vitals_copy.get('lan_ip', ''),
+            'lan_url': vitals_copy.get('lan_url', ''),
+            'mdns_host': vitals_copy.get('mdns_host', ''),
+            'mdns_url': vitals_copy.get('mdns_url', ''),
+            'wifi_ssid': vitals_copy.get('wifi_ssid', ''),
+            'wifi_rssi_dbm': vitals_copy.get('wifi_rssi_dbm'),
             'cpu_temp_c': vitals_copy['cpu_temp_c'],
             'mem_free_mb': vitals_copy['mem_free_mb'],
             'mem_total_mb': vitals_copy['mem_total_mb'],
@@ -702,6 +801,12 @@ class EdgeProtoRuntime(object):
             'zone_id': ZONE_ID,
             'gateway_id': vitals_copy['gateway_id'],
             'hardware_uid': vitals_copy['hardware_uid'],
+            'lan_ip': vitals_copy.get('lan_ip', ''),
+            'lan_url': vitals_copy.get('lan_url', ''),
+            'mdns_host': vitals_copy.get('mdns_host', ''),
+            'mdns_url': vitals_copy.get('mdns_url', ''),
+            'wifi_ssid': vitals_copy.get('wifi_ssid', ''),
+            'wifi_rssi_dbm': vitals_copy.get('wifi_rssi_dbm'),
             'cpu_temp_c': vitals_copy['cpu_temp_c'],
             'mem_free_mb': vitals_copy['mem_free_mb'],
             'uptime_seconds': vitals_copy['service_uptime_seconds'],
@@ -923,6 +1028,15 @@ class ProtoRequestHandler(http.server.BaseHTTPRequestHandler):
                 'devices': devs,
                 'scanned_at': scanned_at,
             })
+            return
+
+        if path == '/api/wifi/status':
+            self._send_json(200, read_network_info())
+            return
+
+        if path == '/api/wifi/scan':
+            nets = scan_wifi_networks()
+            self._send_json(200, {'networks': nets, 'scanned_at': utc_now_iso()})
             return
 
         if path == '/api/proto/events':
