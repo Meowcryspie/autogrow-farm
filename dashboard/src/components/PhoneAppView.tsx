@@ -26,6 +26,8 @@ import {
   X,
   SlidersHorizontal,
   ChevronDown,
+  Cpu,
+  Info,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
 import type { GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
@@ -402,10 +404,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     alarms: 'Alarms',
     profile: 'Profile',
     facilities: 'Facilities',
-    controllers: 'Controllers',
+    controllers: 'Device Link',
     controller_detail: 'Controller',
     add_farm: 'New Farm',
-    link_controller: 'Link Controller',
+    link_controller: 'Link Hardware',
   };
   const FALLBACK_PARENTS: Partial<Record<MobileScreen, MobileScreen>> = {
     add_farm: 'farms',
@@ -458,6 +460,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setShowYieldCalc(false);
     setShowFilterModal(false);
     setShowYieldAiRecipes(false);
+    setShowDeviceLinkSheet(false);
     bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeScreen]);
 
@@ -490,13 +493,28 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [linkPort, setLinkPort] = useState('USB-1');
   const [linkCrop, setLinkCrop] = useState('');
   const [linkCropErr, setLinkCropErr] = useState<string | null>(null);
-  const [newQuickFacCrop, setNewQuickFacCrop] = useState('');
   const [selectedYieldSourceKey, setSelectedYieldSourceKey] = useState('');
 
   // Gateways & Trends/Logs/Tasks/Alarms History
-  const [gateways] = useState(() =>
-    farms.map((f, i) => ({ id: `IL-PI-0${i + 1}`, name: `IntelliLink Gateway #0${i + 1}`, farmId: f.id, ip: `192.168.${10 + i * 10}.2` }))
+  const [gateways, setGateways] = useState<
+    Array<{ id: string; name: string; farmId: string; ip: string; facilityIds?: string[] }>
+  >(() =>
+    farms.map((f, i) => ({
+      id: `IL-PI-0${i + 1}`,
+      name: `IntelliLink Gateway #0${i + 1}`,
+      farmId: f.id,
+      ip: `192.168.${10 + i * 10}.2`,
+    }))
   );
+  const [gwCardModes, setGwCardModes] = useState<Record<string, 'devices' | 'info' | null>>({});
+  const [ctrlCropDrafts, setCtrlCropDrafts] = useState<Record<string, string>>({});
+  const [ctrlCropSaved, setCtrlCropSaved] = useState<Record<string, boolean>>({});
+  const [ctrlCropErrors, setCtrlCropErrors] = useState<Record<string, string>>({});
+  const [newTaskDraft, setNewTaskDraft] = useState('');
+  const [showDeviceLinkSheet, setShowDeviceLinkSheet] = useState(false);
+  const [showPairGwModal, setShowPairGwModal] = useState(false);
+  const [gwPairInput, setGwPairInput] = useState('');
+  const [gwPairError, setGwPairError] = useState<string | null>(null);
   const [trendsTimeframe, setTrendsTimeframe] = useState<StandardTimeFilter>('24H');
   const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(null);
   const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
@@ -855,7 +873,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     if (cleanSerial.length < 3) return;
     const ctrlCrops = parseCropList(linkCrop);
     if (isGrowStructureType(selectedFacility.type) && ctrlCrops.length === 0) {
-      setLinkCropErr('Select at least one crop registered under this facility.');
+      setLinkCropErr('Enter the crop(s) this controller monitors.');
       return;
     }
     setLinkCropErr(null);
@@ -872,10 +890,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               : isGrowStructureType(struct.type)
                 ? []
                 : ['General Utility'];
-          const nextCrops =
-            isGrowStructureType(struct.type) && ctrlCrops.length > 0
-              ? Array.from(new Set([...(struct.crops || [struct.crop].filter(Boolean)), ...ctrlCrops]))
-              : struct.crops;
           const newCtrl: AttachedController = {
             id: newCtrlId,
             model: linkModel,
@@ -895,7 +909,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               { id: `${newCtrlId}-s3`, name: 'Air Temp & VPD Sensor', type: 'vpd', value: struct.metrics.vpd || 1.1, unit: 'kPa', pin: 'I2C-1', status: 'NORMAL' },
             ],
           };
-          return { ...struct, crops: nextCrops, controllers: [...ctrls, newCtrl] };
+          const nextCtrls = [...ctrls, newCtrl];
+          const nextCrops = isGrowStructureType(struct.type)
+            ? Array.from(
+                new Set(
+                  nextCtrls.flatMap((c) =>
+                    c.crops && c.crops.length > 0
+                      ? c.crops
+                      : [c.crop].filter((x): x is string => Boolean(x))
+                  )
+                )
+              )
+            : struct.crops;
+          return { ...struct, crop: nextCrops?.[0] || struct.crop, crops: nextCrops, controllers: nextCtrls };
         });
         return { ...farm, structures: updatedStructures };
       })
@@ -1657,7 +1683,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       }}
                       style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px', cursor: 'pointer' }}
                     >
-                      {gwCountFac} IntelliLink · {ctrls.length} Ctrl ›
+                      {gwCountFac} IntelliLink · {ctrls.length} Devices ›
                     </button>
                   </div>
                   {isEd && (
@@ -1720,128 +1746,337 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           </div>
         )}
 
-        {/* ================= CONTROLLERS ================= */}
-        {activeScreen === 'controllers' && selectedFacility && (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0, flex: '1 1 140px', minWidth: 0 }}>Controllers</h3>
-                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px', flexShrink: 0 }}>CONTROLLERS</span>
-              </div>
-              <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFarm.name} › {selectedFacility.name}</div>
-            </div>
+        {/* ================= DEVICE LINK (INTELLILINKS -> CONNECTED DEVICES, INFO & TASKS) ================= */}
+        {activeScreen === 'controllers' && selectedFacility && (() => {
+          const resolveCtrlGwId = (c: AttachedController): string => {
+            const m = /^([A-Za-z0-9_-]+)\s*(?:\(|$)/.exec((c.wifiSSID || '').trim());
+            const candidate = m?.[1] || '';
+            if (gateways.some((g) => g.id.toLowerCase() === candidate.toLowerCase())) return candidate;
+            return gateways.find((g) => g.farmId === selectedFarm.id)?.id || gateways[0]?.id || 'IL-PI-01';
+          };
 
-            {facilityControllers.length === 0 && (
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '16px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
-                <QrCode size={18} color="#15803D" />
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#111827' }}>Tap + below to Scan QR & Link Controller</div>
-              </div>
-            )}
+          const facilityGateways: typeof gateways = [];
+          const seenGwIds = new Set<string>();
+          const pushUniqueGw = (g: (typeof gateways)[number]) => {
+            const low = g.id.toLowerCase();
+            if (!seenGwIds.has(low)) {
+              seenGwIds.add(low);
+              facilityGateways.push(g);
+            }
+          };
+          for (const g of gateways) {
+            if (g.facilityIds?.includes(selectedFacility.id)) pushUniqueGw(g);
+          }
+          for (const ctrl of facilityControllers) {
+            const gwId = resolveCtrlGwId(ctrl);
+            const found = gateways.find((g) => g.id.toLowerCase() === gwId.toLowerCase());
+            if (found) pushUniqueGw(found);
+            else pushUniqueGw({ id: gwId, name: `IntelliLink ${gwId}`, farmId: selectedFarm.id, ip: '192.168.10.2', facilityIds: [selectedFacility.id] });
+          }
+          if (facilityGateways.length === 0) {
+            const fallback = gateways.find((g) => g.farmId === selectedFarm.id) || gateways[0];
+            if (fallback) pushUniqueGw(fallback);
+          }
 
-            {facilityControllers.map((ctrl) => {
-              const key = ctrl.id || ctrl.serial;
-              const isUnconf = unconfiguredSerials.includes(ctrl.serial);
-              const isAttn = ctrl.status === 'ATTENTION' || isUnconf;
-              const sCount = ctrl.sensors?.length || 0;
-              const isExp = expandedCtrlId === key;
-              return (
-                <div
-                  key={key}
-                  style={{
-                    backgroundColor: isExp ? '#F0FDF4' : '#FFFFFF',
-                    borderRadius: '12px',
-                    border: isExp ? '2px solid #15803D' : '1px solid #E5E7EB',
-                    padding: '12px',
-                  }}
-                >
-                  <div
-                    onClick={() => setExpandedCtrlId(isExp ? null : key)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827', minWidth: 0, flex: '1 1 130px' }}>{ctrl.model}</span>
-                      <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7', color: isAttn ? '#B45309' : '#15803D', padding: '2px 7px', borderRadius: '4px' }}>{isAttn ? 'ATTENTION' : ctrl.status}</span>
-                    </div>
-                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#6B7280', marginBottom: '4px', wordBreak: 'break-word' }}>Serial: {ctrl.serial} · IntelliLink Port Bridged</div>
-                    {isGrowStructureType(selectedFacility.type) && (() => {
-                      const cList = ctrl.crops && ctrl.crops.length > 0 ? ctrl.crops : [ctrl.crop || selectedFacility.crop].filter(Boolean);
-                      if (cList.length === 0) return null;
-                      return (
-                        <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#15803D', marginBottom: '4px' }}>
-                          {cList.length > 1 ? 'Crops' : 'Crop'}: {cList.join(', ')} · EC {selectedFacility.metrics.ec.toFixed(2)} · pH {selectedFacility.metrics.ph.toFixed(2)}
-                        </div>
+          const getCardMode = (gwId: string, idx: number): 'devices' | 'info' | null => {
+            if (gwCardModes[gwId] !== undefined) return gwCardModes[gwId];
+            if (expandedCtrlId) {
+              const matchCtrl = facilityControllers.find((c) => (c.id || c.serial) === expandedCtrlId);
+              if (matchCtrl && resolveCtrlGwId(matchCtrl).toLowerCase() === gwId.toLowerCase()) return 'devices';
+            }
+            return idx === 0 ? 'devices' : null;
+          };
+
+          const handleSaveCtrlCrop = (ctrlKey: string) => {
+            const targetCtrl = facilityControllers.find((c) => (c.id || c.serial) === ctrlKey);
+            const raw = ctrlCropDrafts[ctrlKey] ?? (targetCtrl?.crops?.join(', ') || targetCtrl?.crop || '');
+            const parsed = parseCropList(raw);
+            if (isGrowStructureType(selectedFacility.type) && parsed.length === 0) {
+              setCtrlCropErrors((prev) => ({ ...prev, [ctrlKey]: 'Enter at least one crop name.' }));
+              return;
+            }
+            setFarms((prev) =>
+              prev.map((farm) =>
+                farm.id !== selectedFarm.id
+                  ? farm
+                  : {
+                    ...farm,
+                    structures: farm.structures.map((st) => {
+                      if (st.id !== selectedFacility.id) return st;
+                      const updatedCtrls = ensureControllers(st).map((c) =>
+                        (c.id || c.serial) === ctrlKey
+                          ? { ...c, crop: parsed[0] || c.crop, crops: parsed }
+                          : c
                       );
-                    })()}
-                    {isUnconf && <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#B45309', marginBottom: '4px' }}>Alarm not set · Open Controls to set alarm thresholds</div>}
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
-                    <span style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#4B5563' }}>USB Port · RSSI {ctrl.rssi} dBm</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedControllerKey(key);
-                        navigateTo('controller_detail');
-                      }}
-                      style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '3px 8px', borderRadius: '5px', cursor: 'pointer' }}
-                    >
-                      Controls & {sCount} Probes ›
-                    </button>
-                  </div>
+                      const nextFacCrops = isGrowStructureType(st.type)
+                        ? Array.from(
+                            new Set(
+                              updatedCtrls.flatMap((c) =>
+                                c.crops && c.crops.length > 0
+                                  ? c.crops
+                                  : [c.crop].filter((x): x is string => Boolean(x))
+                              )
+                            )
+                          )
+                        : st.crops;
+                      return { ...st, crop: nextFacCrops?.[0] || st.crop, crops: nextFacCrops, controllers: updatedCtrls };
+                    }),
+                  }
+              )
+            );
+            setCtrlCropErrors((prev) => { const n = { ...prev }; delete n[ctrlKey]; return n; });
+            setCtrlCropSaved((prev) => ({ ...prev, [ctrlKey]: true }));
+            setTimeout(() => setCtrlCropSaved((prev) => ({ ...prev, [ctrlKey]: false })), 2000);
+          };
 
-                  {isExp && (
-                    <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      <div style={{ backgroundColor: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#111827' }}>IntelliLink · IL-PI-01</span>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+          return (
+            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0, flex: '1 1 140px', minWidth: 0 }}>Device Link</h3>
+                  <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px', flexShrink: 0 }}>DEVICE LINK</span>
+                </div>
+                <div style={{ fontSize: '11px', color: '#6B7280' }}>
+                  {selectedFarm.name} › {selectedFacility.name} · {facilityGateways.length}{' '}
+                  {facilityGateways.length === 1 ? 'IntelliLink' : 'IntelliLinks'}
+                </div>
+              </div>
+
+              {facilityGateways.map((gw, gwIdx) => {
+                const mode = getCardMode(gw.id, gwIdx);
+                const isDevicesOpen = mode === 'devices';
+                const isInfoOpen = mode === 'info';
+                const gwDevices = facilityControllers.filter((c) => {
+                  const g = resolveCtrlGwId(c).toLowerCase();
+                  return g === gw.id.toLowerCase() || (gwIdx === 0 && !facilityGateways.some((o) => o.id.toLowerCase() === g));
+                });
+                const isOnline = routeMode !== 'DEMO' && gatewayTelemetry?.gatewayId?.toLowerCase() === gw.id.toLowerCase()
+                  ? connectionStatus === 'CONNECTED'
+                  : true;
+                const gwLogs = gatewayLogs.filter((l) => l.pi.toLowerCase() === gw.id.toLowerCase()).slice(0, 3);
+
+                return (
+                  <div
+                    key={gw.id}
+                    style={{
+                      backgroundColor: isDevicesOpen || isInfoOpen ? '#F0FDF4' : '#FFFFFF',
+                      borderRadius: '12px',
+                      border: isDevicesOpen || isInfoOpen ? '1.5px solid #15803D' : '1px solid #E5E7EB',
+                      padding: '12px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div
+                        onClick={() => setGwCardModes((prev) => ({ ...prev, [gw.id]: isDevicesOpen ? null : 'devices' }))}
+                        style={{ flex: 1, minWidth: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '14px', fontWeight: 800, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {gw.name}
+                          </div>
+                          <div style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#475569', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {gw.id} · {gw.ip} · {gwDevices.length} {gwDevices.length === 1 ? 'Device' : 'Devices'}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                          <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: isOnline ? '#DCFCE7' : '#FEE2E2', color: isOnline ? '#15803D' : '#DC2626', padding: '2px 7px', borderRadius: '999px' }}>
+                            {isOnline ? 'ONLINE' : 'OFFLINE'}
+                          </span>
+                          <ChevronDown size={15} color="#374151" style={{ transform: `rotate(${isDevicesOpen ? '180deg' : '0deg'})`, transition: 'transform 0.15s' }} />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label={`Link info for ${gw.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setGwCardModes((prev) => ({ ...prev, [gw.id]: isInfoOpen ? null : 'info' }));
+                        }}
+                        style={{
+                          width: '30px',
+                          height: '30px',
+                          borderRadius: '7px',
+                          border: `1px solid ${isInfoOpen ? '#0F172A' : '#CBD5E1'}`,
+                          backgroundColor: isInfoOpen ? '#0F172A' : '#F8FAFC',
+                          color: isInfoOpen ? '#34D399' : '#334155',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Info size={14} />
+                      </button>
+                    </div>
+
+                    {isDevicesOpen && (
+                      <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {gwDevices.length === 0 ? (
+                          <div style={{ textAlign: 'center', padding: '10px', backgroundColor: '#FFFFFF', borderRadius: '8px', border: '1px solid #E2E8F0', fontSize: '11.5px', color: '#475569' }}>
+                            No controllers attached to {gw.id}. Tap QR at bottom-right to link a device.
+                          </div>
+                        ) : (
+                          gwDevices.map((ctrl) => {
+                            const key = ctrl.id || ctrl.serial;
+                            const isUnconf = unconfiguredSerials.includes(ctrl.serial);
+                            const isAttn = ctrl.status === 'ATTENTION' || isUnconf;
+                            const sCount = ctrl.sensors?.length || 0;
+                            const cropVal = ctrlCropDrafts[key] ?? (ctrl.crops && ctrl.crops.length > 0 ? ctrl.crops.join(', ') : ctrl.crop || '');
+                            return (
+                              <div
+                                key={key}
+                                style={{
+                                  backgroundColor: '#FFFFFF',
+                                  borderRadius: '10px',
+                                  border: `1px solid ${isAttn ? '#FCD34D' : '#CBD5E1'}`,
+                                  padding: '10px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '7px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{ctrl.model}</div>
+                                    <div style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#64748B' }}>
+                                      {ctrl.serial} · {ctrl.wifiSSID || 'USB-1'}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedControllerKey(key);
+                                      navigateTo('controller_detail');
+                                    }}
+                                    style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '5px 9px', borderRadius: '6px', cursor: 'pointer', flexShrink: 0 }}
+                                  >
+                                    Controls & {sCount} Probes ›
+                                  </button>
+                                </div>
+
+                                {isGrowStructureType(selectedFacility.type) && (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                    <div style={{ fontSize: '10px', fontWeight: 700, color: '#475569' }}>
+                                      Crop(s) Monitored (feeds Yield tab)
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                      <input
+                                        type="text"
+                                        value={cropVal}
+                                        onChange={(e) => {
+                                          setCtrlCropDrafts((prev) => ({ ...prev, [key]: e.target.value }));
+                                          setCtrlCropSaved((prev) => ({ ...prev, [key]: false }));
+                                        }}
+                                        placeholder="Type crop(s), e.g. Vine Tomatoes"
+                                        style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11.5px' }}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSaveCtrlCrop(key)}
+                                        style={{ padding: '6px 11px', borderRadius: '6px', border: 'none', backgroundColor: '#15803D', color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                                      >
+                                        Save
+                                      </button>
+                                    </div>
+                                    {ctrlCropSaved[key] && (
+                                      <div style={{ fontSize: '10px', fontWeight: 700, color: '#15803D' }}>
+                                        Saved crop assignment & updated Yield.
+                                      </div>
+                                    )}
+                                    {ctrlCropErrors[key] && (
+                                      <div style={{ fontSize: '10px', fontWeight: 700, color: '#DC2626' }}>
+                                        {ctrlCropErrors[key]}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+
+                    {isInfoOpen && (
+                      <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ backgroundColor: '#0F172A', borderRadius: '8px', border: '1px solid #334155', padding: '10px', color: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '11.5px', fontWeight: 800 }}>Link Info · {gw.id}</span>
                             <button
+                              type="button"
                               onClick={async () => {
                                 if (onScanGateway && routeMode !== 'DEMO') {
                                   const res = await onScanGateway();
-                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: res.ok ? 'OK' : 'WARN', msg: `${ctrl.serial}: ${res.message}` }, ...prev]);
+                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: 'Now', level: res.ok ? 'OK' : 'WARN', msg: res.message }, ...prev]);
                                 } else {
-                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: 'IL-PI-01', ts: 'Now', level: 'OK', msg: `Demo scan ${ctrl.serial}` }, ...prev]);
+                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: 'Now', level: 'OK', msg: `Demo USB scan on ${gw.id}` }, ...prev]);
                                 }
                               }}
-                              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '2px 6px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#15803D', cursor: 'pointer' }}
+                              style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '5px', border: 'none', backgroundColor: '#15803D', fontSize: '10px', fontWeight: 800, color: '#FFFFFF', cursor: 'pointer' }}
                             >
-                              <RefreshCw size={10} /> Re-scan Pi
+                              <RefreshCw size={10} /> Scan USB
                             </button>
-                            <button
-                              onClick={() => navigateTo('link_controller')}
-                              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '2px 6px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, color: '#111827', cursor: 'pointer' }}
+                          </div>
+                          <div style={{ fontSize: '10.5px', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                            Endpoint: {gw.ip}
+                          </div>
+                        </div>
+
+                        {gwLogs.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#374151' }}>Connection Log</div>
+                            {gwLogs.map((l) => (
+                              <div key={l.id} style={{ fontSize: '10px', paddingLeft: '6px', borderLeft: `2px solid ${l.level === 'WARN' ? '#D97706' : '#15803D'}`, color: '#334155' }}>
+                                <strong>{l.ts}</strong> — {l.msg}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#111827' }}>Link & Facility Tasks</div>
+                          {siteTasks.map((t) => (
+                            <div
+                              key={t.id}
+                              onClick={() => setSiteTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
+                              style={{ fontSize: '11px', color: t.done ? '#9CA3AF' : '#111827', textDecoration: t.done ? 'line-through' : 'none', cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
                             >
-                              <QrCode size={10} /> Scan
+                              <span>{t.done ? '☑' : '☐'} {t.title}</span>
+                              <span style={{ fontSize: '9.5px', color: '#6B7280' }}>{t.due}</span>
+                            </div>
+                          ))}
+                          <div style={{ display: 'flex', gap: '5px', marginTop: '2px' }}>
+                            <input
+                              type="text"
+                              value={newTaskDraft}
+                              onChange={(e) => setNewTaskDraft(e.target.value)}
+                              placeholder={`Add task for ${gw.id}...`}
+                              style={{ flex: 1, padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11px' }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const t = newTaskDraft.trim();
+                                if (t.length < 3) return;
+                                setSiteTasks((prev) => [{ id: `st-${Date.now()}`, title: t, due: 'Today', done: false }, ...prev]);
+                                setNewTaskDraft('');
+                              }}
+                              style={{ padding: '5px 9px', borderRadius: '6px', border: 'none', backgroundColor: '#111827', color: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              + Task
                             </button>
                           </div>
                         </div>
-                        {gatewayLogs.slice(0, 2).map((l) => (
-                          <div key={l.id} style={{ fontSize: '10px', paddingLeft: '6px', borderLeft: `2px solid ${l.level === 'WARN' ? '#D97706' : '#15803D'}`, color: '#334155' }}>
-                            <strong>{l.ts}</strong> — {l.msg}
-                          </div>
-                        ))}
                       </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#111827' }}>Tasks for {ctrl.serial}</div>
-                        {siteTasks.map((t) => (
-                          <div
-                            key={t.id}
-                            onClick={() => setSiteTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
-                            style={{ fontSize: '11px', color: t.done ? '#9CA3AF' : '#111827', textDecoration: t.done ? 'line-through' : 'none', cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }}
-                          >
-                            <span>{t.done ? '☑' : '☐'} {t.title}</span>
-                            <span style={{ fontSize: '9.5px', color: '#6B7280' }}>{t.due}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {/* ================= QR SCAN & LINK CONTROLLER ================= */}
         {activeScreen === 'link_controller' && selectedFacility && (
@@ -1894,9 +2129,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               {isGrowStructureType(selectedFacility.type) && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>
-                    Assigned Crop(s) from {selectedFacility.name} *
+                    Crop(s) Monitored by This Controller *
                   </div>
-                  {(selectedFacility.crops && selectedFacility.crops.length > 0 ? selectedFacility.crops : [selectedFacility.crop].filter(Boolean)).length > 0 ? (
+                  <input
+                    type="text"
+                    value={linkCrop}
+                    onChange={(e) => {
+                      setLinkCrop(e.target.value);
+                      setLinkCropErr(null);
+                    }}
+                    placeholder="Type crop(s), e.g. Vine Tomatoes (comma for multiple)"
+                    style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
+                  />
+                  {(selectedFacility.crops && selectedFacility.crops.length > 0 ? selectedFacility.crops : [selectedFacility.crop].filter(Boolean)).length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                       {(selectedFacility.crops && selectedFacility.crops.length > 0
                         ? selectedFacility.crops
@@ -1926,56 +2171,13 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                               cursor: 'pointer',
                             }}
                           >
-                            {sel ? '✓ ' : '☐ '}
+                            {sel ? '✓ ' : '+ '}
                             {cName}
                           </button>
                         );
                       })}
                     </div>
-                  ) : null}
-                  <div style={{ display: 'flex', gap: '4px' }}>
-                    <input
-                      type="text"
-                      value={newQuickFacCrop}
-                      onChange={(e) => setNewQuickFacCrop(e.target.value)}
-                      placeholder="Register new crop under facility first..."
-                      style={{ flex: 1, padding: '6px 8px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '11px' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const trimmed = newQuickFacCrop.trim();
-                        if (trimmed.length < 2) return;
-                        setFarms((prev) =>
-                          prev.map((farm) =>
-                            farm.id !== selectedFarm.id
-                              ? farm
-                              : {
-                                  ...farm,
-                                  structures: farm.structures.map((st) =>
-                                    st.id !== selectedFacility.id
-                                      ? st
-                                      : {
-                                          ...st,
-                                          crop: st.crop || trimmed,
-                                          crops: Array.from(new Set([...(st.crops || [st.crop].filter(Boolean)), trimmed])),
-                                        }
-                                  ),
-                                }
-                          )
-                        );
-                        const parts = parseCropList(linkCrop);
-                        if (!parts.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
-                          setLinkCrop([...parts, trimmed].join(', '));
-                        }
-                        setNewQuickFacCrop('');
-                        setLinkCropErr(null);
-                      }}
-                      style={{ padding: '6px 9px', borderRadius: '6px', border: 'none', backgroundColor: '#0F172A', color: '#FFFFFF', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      + Register
-                    </button>
-                  </div>
+                  )}
                   {linkCropErr && (
                     <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#DC2626' }}>
                       {linkCropErr}
@@ -2510,6 +2712,98 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         )}
       </div>
 
+      {showDeviceLinkSheet && activeScreen === 'controllers' && selectedFacility && (
+        <div
+          onClick={() => setShowDeviceLinkSheet(false)}
+          style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 60 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #CBD5E1', padding: '16px', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>Device Link Actions</span>
+              <button type="button" onClick={() => setShowDeviceLinkSheet(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFarm.name} › {selectedFacility.name}</div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowDeviceLinkSheet(false);
+                setGwPairError(null);
+                setShowPairGwModal(true);
+              }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '10px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+            >
+              <Wifi size={14} /> Pair New IntelliLink (QR / IP)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowDeviceLinkSheet(false);
+                navigateTo('link_controller');
+              }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '10px', borderRadius: '10px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+            >
+              <Cpu size={14} /> Link Controller (IntelliDose / Climate)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showPairGwModal && selectedFacility && (
+        <div
+          onClick={() => setShowPairGwModal(false)}
+          style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 62 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #CBD5E1', padding: '16px', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>Pair IntelliLink Gateway</span>
+              <button type="button" onClick={() => setShowPairGwModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}>
+                <X size={16} />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={gwPairInput}
+              onChange={(e) => setGwPairInput(e.target.value)}
+              placeholder="e.g. 10.60.23.236 or AG-GW|id=intellilink-qcil0321061|..."
+              style={{ padding: '8px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontFamily: 'monospace' }}
+            />
+            {gwPairError && <div style={{ fontSize: '11px', fontWeight: 700, color: '#DC2626' }}>{gwPairError}</div>}
+            <button
+              type="button"
+              onClick={() => {
+                const raw = gwPairInput.trim();
+                if (!raw) { setGwPairError('Enter a Pi IP or AG-GW QR string.'); return; }
+                const idMatch = /(?:^|\|)id=([^|]+)/i.exec(raw);
+                const lanMatch = /(?:^|\|)lan=([^|]+)/i.exec(raw);
+                const gwId = idMatch?.[1]?.trim() || (raw.includes('.') ? `intellilink-${raw.replace(/[^A-Za-z0-9]/g, '').slice(-6)}` : raw);
+                const ip = lanMatch?.[1]?.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '') || raw.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '');
+                setGateways((prev) => {
+                  const idx = prev.findIndex((g) => g.id.toLowerCase() === gwId.toLowerCase());
+                  if (idx >= 0) {
+                    return prev.map((g, i) => i === idx ? { ...g, ip: ip || g.ip, facilityIds: Array.from(new Set([...(g.facilityIds || []), selectedFacility.id])) } : g);
+                  }
+                  return [...prev, { id: gwId, name: `IntelliLink ${gwId}`, farmId: selectedFarm.id, ip: ip || '10.60.23.236', facilityIds: [selectedFacility.id] }];
+                });
+                setLinkPiId(gwId);
+                setGwPairInput('');
+                setShowPairGwModal(false);
+              }}
+              style={{ padding: '10px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+            >
+              Add IntelliLink to {selectedFacility.name}
+            </button>
+          </div>
+        </div>
+      )}
+
       {showFilterModal && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
         <div
           onClick={() => setShowFilterModal(false)}
@@ -2693,6 +2987,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           {['farms', 'facilities', 'controllers', 'yield_crop'].includes(activeScreen) && (() => {
             const isOpen =
               (activeScreen === 'facilities' && showAddFacForm) ||
+              (activeScreen === 'controllers' && showDeviceLinkSheet) ||
               (activeScreen === 'yield_crop' && showYieldCalc);
             const label =
               activeScreen === 'farms'
@@ -2702,7 +2997,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     ? 'Close Add Facility Form'
                     : 'Add Facility'
                   : activeScreen === 'controllers'
-                    ? 'Scan QR / Link Controller'
+                    ? 'Device Link Actions'
                     : isOpen
                       ? 'Close Yield Form'
                       : 'Create Yield Record';
@@ -2717,7 +3012,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   return next;
                 });
               } else if (activeScreen === 'controllers') {
-                navigateTo('link_controller');
+                setShowDeviceLinkSheet((v) => !v);
               } else if (activeScreen === 'yield_crop') {
                 setShowYieldCalc((v) => {
                   const next = !v;
