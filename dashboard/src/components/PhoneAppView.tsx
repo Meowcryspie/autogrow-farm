@@ -645,6 +645,44 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     promax: { width: 420, height: 860, label: '420 × 860 · Pro Max / Ultra' },
   };
   const currentFrame = presets[selectedPreset];
+  const frameDimsRef = useRef({ width: currentFrame.width, height: currentFrame.height });
+  frameDimsRef.current = { width: currentFrame.width, height: currentFrame.height };
+
+  useEffect(() => {
+    const handleMove = (e: PointerEvent) => {
+      if (!dockDragRef.current) return;
+      const dx = e.clientX - dockDragRef.current.startX;
+      const dy = e.clientY - dockDragRef.current.startY;
+      if (!dockDragRef.current.moved && Math.hypot(dx, dy) > 5) {
+        dockDragRef.current.moved = true;
+        suppressDockClickRef.current = true;
+      }
+      if (dockDragRef.current.moved) {
+        const maxR = Math.max(12, frameDimsRef.current.width - 66);
+        const maxB = Math.max(70, frameDimsRef.current.height - 150);
+        setDockPos({
+          right: Math.max(10, Math.min(maxR, dockDragRef.current.startRight - dx)),
+          bottom: Math.max(66, Math.min(maxB, dockDragRef.current.startBottom - dy)),
+        });
+      }
+    };
+    const handleUp = () => {
+      if (!dockDragRef.current) return;
+      const wasMoved = dockDragRef.current.moved;
+      dockDragRef.current = null;
+      if (wasMoved) {
+        setTimeout(() => { suppressDockClickRef.current = false; }, 0);
+      }
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, []);
 
   const isWaitingForUsb =
     connectionStatus === 'CONNECTED' &&
@@ -2905,28 +2943,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       {/* Invisible Draggable Vertical Floating Container (Max 2 Buttons · Default Bottom-Right) */}
       {(isDeepScreen || ['farms', 'facilities', 'controllers', 'yield_crop', 'trends', 'yield', 'alarms'].includes(activeScreen)) && (
         <div
+          data-testid="scada-floating-dock"
           onPointerDown={(e) => {
+            e.stopPropagation();
             suppressDockClickRef.current = false;
             dockDragRef.current = { startX: e.clientX, startY: e.clientY, startRight: dockPos.right, startBottom: dockPos.bottom, moved: false };
           }}
-          onPointerMove={(e) => {
-            if (!dockDragRef.current) return;
-            const dx = e.clientX - dockDragRef.current.startX;
-            const dy = e.clientY - dockDragRef.current.startY;
-            if (!dockDragRef.current.moved && Math.hypot(dx, dy) > 6) {
-              dockDragRef.current.moved = true;
-              suppressDockClickRef.current = true;
-            }
-            if (dockDragRef.current.moved) {
-              const maxR = Math.max(12, currentFrame.width - 66);
-              const maxB = Math.max(70, currentFrame.height - 150);
-              setDockPos({
-                right: Math.max(10, Math.min(maxR, dockDragRef.current.startRight - dx)),
-                bottom: Math.max(66, Math.min(maxB, dockDragRef.current.startBottom - dy)),
-              });
-            }
-          }}
-          onPointerUp={() => { dockDragRef.current = null; }}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
           style={{
             position: 'absolute',
             right: `${dockPos.right}px`,
@@ -2937,6 +2961,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             gap: '10px',
             backgroundColor: 'transparent',
             touchAction: 'none',
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
             zIndex: 45,
           }}
         >
