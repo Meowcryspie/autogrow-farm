@@ -504,13 +504,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
   // Gateways & Trends/Logs/Tasks/Alarms History
   const [gateways, setGateways] = useState<
-    Array<{ id: string; name: string; farmId: string; ip: string; facilityIds?: string[] }>
+    Array<{ id: string; name: string; farmId: string; ip: string; facilityIds?: string[]; online?: boolean }>
   >(() =>
     farms.map((f, i) => ({
       id: `IL-PI-0${i + 1}`,
       name: `IntelliLink Gateway #0${i + 1}`,
       farmId: f.id,
       ip: `192.168.${10 + i * 10}.2`,
+      online: true,
     }))
   );
   const [gwCardModes, setGwCardModes] = useState<Record<string, 'devices' | 'info' | null>>({});
@@ -523,6 +524,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [showPairGwModal, setShowPairGwModal] = useState(false);
   const [gwPairInput, setGwPairInput] = useState('');
   const [gwPairError, setGwPairError] = useState<string | null>(null);
+  const [gwPairLoading, setGwPairLoading] = useState(false);
   const [trendsTimeframe, setTrendsTimeframe] = useState<StandardTimeFilter>('24H');
   const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(null);
   const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
@@ -1896,9 +1898,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   const g = resolveCtrlGwId(c).toLowerCase();
                   return g === gw.id.toLowerCase() || (gwIdx === 0 && !facilityGateways.some((o) => o.id.toLowerCase() === g));
                 });
-                const isOnline = routeMode !== 'DEMO' && gatewayTelemetry?.gatewayId?.toLowerCase() === gw.id.toLowerCase()
-                  ? connectionStatus === 'CONNECTED'
-                  : true;
+                const isOnline =
+                  routeMode !== 'DEMO' && gatewayTelemetry?.gatewayId?.toLowerCase() === gw.id.toLowerCase()
+                    ? connectionStatus === 'CONNECTED'
+                    : gw.online !== false;
                 const gwLogs = gatewayLogs.filter((l) => l.pi.toLowerCase() === gw.id.toLowerCase()).slice(0, 3);
 
                 return (
@@ -3009,9 +3012,90 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         </div>
       )}
 
-      {showPairGwModal && selectedFacility && (
+      {showPairGwModal && selectedFacility && (() => {
+        const DEMO_PI_QR = 'AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.236:8080';
+        const verifyAndPairGateway = async (rawSource: string) => {
+          const raw = rawSource.trim();
+          if (!raw) {
+            setGwPairError('Enter a Pi IP or AG-GW QR string.');
+            return;
+          }
+          if (raw.toUpperCase().startsWith('AG-QR|')) {
+            setGwPairError('That is a Controller sticker (AG-QR). Enter an IntelliLink Pi IP or AG-GW QR.');
+            return;
+          }
+          const idMatch = /(?:^|\|)id=([^|]+)/i.exec(raw);
+          const lanMatch = /(?:^|\|)lan=([^|]+)/i.exec(raw);
+          const rawTarget = (lanMatch?.[1] || raw).trim().replace(/\/+$/, '');
+          const httpBase = /^https?:\/\//i.test(rawTarget)
+            ? rawTarget
+            : rawTarget.includes(':')
+              ? `http://${rawTarget}`
+              : `http://${rawTarget}:8080`;
+          const gwId =
+            idMatch?.[1]?.trim() ||
+            (raw.includes('.') ? `intellilink-${raw.replace(/[^A-Za-z0-9]/g, '').slice(-6)}` : raw);
+          const ip = httpBase.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '');
+
+          setGwPairLoading(true);
+          setGwPairError(null);
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 1600);
+          try {
+            const res = await fetch(`${httpBase}/api/status`, { signal: controller.signal });
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status}`);
+            }
+            const data = (await res.json()) as { gateway_id?: string; relay_mode?: boolean; pi_relay_online?: boolean };
+            if (data.relay_mode && data.pi_relay_online === false) {
+              setGwPairError(`Connection failed: Relay at ${httpBase} reports Pi is offline.`);
+              return;
+            }
+            const resolvedGwId = data.gateway_id || gwId;
+            setGateways((prev) => {
+              const idx = prev.findIndex((g) => g.id.toLowerCase() === resolvedGwId.toLowerCase());
+              if (idx >= 0) {
+                return prev.map((g, i) =>
+                  i === idx
+                    ? { ...g, ip: ip || g.ip, online: true, facilityIds: Array.from(new Set([...(g.facilityIds || []), selectedFacility.id])) }
+                    : g
+                );
+              }
+              return [
+                ...prev,
+                {
+                  id: resolvedGwId,
+                  name: `IntelliLink ${resolvedGwId}`,
+                  farmId: selectedFarm.id,
+                  ip: ip || '10.60.23.236',
+                  facilityIds: [selectedFacility.id],
+                  online: true,
+                },
+              ];
+            });
+            setGatewayLogs((prev) => [
+              { id: `gl-${Date.now()}`, pi: resolvedGwId, ts: new Date().toTimeString().slice(0, 8), level: 'OK', msg: `Connected live to ${httpBase}` },
+              ...prev,
+            ]);
+            setLinkPiId(resolvedGwId);
+            setGwPairInput('');
+            setShowPairGwModal(false);
+          } catch {
+            const httpsBlocked = typeof window !== 'undefined' && window.location?.protocol === 'https:' && httpBase.startsWith('http://');
+            setGwPairError(
+              httpsBlocked
+                ? `Connection failed: Pi unreachable at ${httpBase} (HTTPS browser blocks local http:// LAN fetches — test on Android APK or localhost).`
+                : `Connection failed: Pi unreachable at ${httpBase}. Verify Pi power, IP, and Wi-Fi.`
+            );
+          } finally {
+            clearTimeout(timer);
+            setGwPairLoading(false);
+          }
+        };
+
+        return (
         <div
-          onClick={() => setShowPairGwModal(false)}
+          onClick={() => { if (!gwPairLoading) setShowPairGwModal(false); }}
           style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 62 }}
         >
           <div
@@ -3031,34 +3115,34 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               placeholder="e.g. 10.60.23.236 or AG-GW|id=intellilink-qcil0321061|..."
               style={{ padding: '8px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '11.5px', fontFamily: 'monospace' }}
             />
-            {gwPairError && <div style={{ fontSize: '11px', fontWeight: 700, color: '#DC2626' }}>{gwPairError}</div>}
+            {gwPairError && (
+              <div style={{ backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '8px', padding: '8px', fontSize: '11px', fontWeight: 700, color: '#B91C1C' }}>
+                {gwPairError}
+              </div>
+            )}
             <button
               type="button"
-              onClick={() => {
-                const raw = gwPairInput.trim();
-                if (!raw) { setGwPairError('Enter a Pi IP or AG-GW QR string.'); return; }
-                const idMatch = /(?:^|\|)id=([^|]+)/i.exec(raw);
-                const lanMatch = /(?:^|\|)lan=([^|]+)/i.exec(raw);
-                const gwId = idMatch?.[1]?.trim() || (raw.includes('.') ? `intellilink-${raw.replace(/[^A-Za-z0-9]/g, '').slice(-6)}` : raw);
-                const ip = lanMatch?.[1]?.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '') || raw.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '');
-                setGateways((prev) => {
-                  const idx = prev.findIndex((g) => g.id.toLowerCase() === gwId.toLowerCase());
-                  if (idx >= 0) {
-                    return prev.map((g, i) => i === idx ? { ...g, ip: ip || g.ip, facilityIds: Array.from(new Set([...(g.facilityIds || []), selectedFacility.id])) } : g);
-                  }
-                  return [...prev, { id: gwId, name: `IntelliLink ${gwId}`, farmId: selectedFarm.id, ip: ip || '10.60.23.236', facilityIds: [selectedFacility.id] }];
-                });
-                setLinkPiId(gwId);
-                setGwPairInput('');
-                setShowPairGwModal(false);
-              }}
-              style={{ padding: '10px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+              disabled={gwPairLoading}
+              onClick={() => { void verifyAndPairGateway(gwPairInput); }}
+              style={{ padding: '10px', borderRadius: '10px', backgroundColor: gwPairLoading ? '#475569' : '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
             >
-              Add IntelliLink to {selectedFacility.name}
+              {gwPairLoading ? 'Connecting to Pi IP...' : 'Apply QR / Connect'}
+            </button>
+            <button
+              type="button"
+              disabled={gwPairLoading}
+              onClick={() => {
+                setGwPairInput(DEMO_PI_QR);
+                void verifyAndPairGateway(DEMO_PI_QR);
+              }}
+              style={{ padding: '9px', borderRadius: '10px', backgroundColor: '#F0FDF4', color: '#15803D', border: '1px solid #15803D', fontWeight: 800, fontSize: '11.5px', cursor: 'pointer' }}
+            >
+              {gwPairLoading ? 'Checking Pi Connection...' : 'Load Demo Pi QR'}
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {showFilterModal && ['trends', 'yield', 'alarms'].includes(activeScreen) && (
         <div
