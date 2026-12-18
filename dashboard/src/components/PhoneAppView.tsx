@@ -470,19 +470,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   // Farm CRUD & Rename
   const [newFarmName, setNewFarmName] = useState('');
   const [newFarmLocation, setNewFarmLocation] = useState('');
-  const [newFarmCrop, setNewFarmCrop] = useState('');
   const [newFarmFacilityName, setNewFarmFacilityName] = useState('Venlo Bay 01 · Starter Glasshouse');
   const [addFarmError, setAddFarmError] = useState<string | null>(null);
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [draftFarmName, setDraftFarmName] = useState('');
+  const [draftFarmLocation, setDraftFarmLocation] = useState('');
 
   // Facility CRUD & Rename
   const [showAddFacForm, setShowAddFacForm] = useState(false);
   const [newFacName, setNewFacName] = useState('');
-  const [newFacCrop, setNewFacCrop] = useState('');
+  const [newFacType, setNewFacType] = useState<'greenhouse' | 'polyhouse' | 'beds' | 'silos'>('greenhouse');
+  const [newFacZone, setNewFacZone] = useState('');
   const [editingFacId, setEditingFacId] = useState<string | null>(null);
   const [draftFacName, setDraftFacName] = useState('');
-  const [draftFacCrop, setDraftFacCrop] = useState('');
+  const [draftFacZone, setDraftFacZone] = useState('');
 
   // Controller QR Link & Rename
   const [qrInput, setQrInput] = useState('');
@@ -792,9 +793,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     e.preventDefault();
     const cleanName = newFarmName.trim();
     const cleanLoc = newFarmLocation.trim();
-    const cleanCrop = newFarmCrop.trim();
-    if (cleanName.length < 3 || !cleanLoc || !cleanCrop) {
-      setAddFarmError('Enter Farm Name, Location, and Primary Crop.');
+    if (cleanName.length < 3 || !cleanLoc) {
+      setAddFarmError('Enter Farm Name and Place / Location.');
       return;
     }
     const idSuffix = Date.now().toString().slice(-4);
@@ -808,11 +808,14 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       hTiles: 3,
       rotation: 0,
       zone: 'Zone 01',
-      crop: cleanCrop,
+      crop: '',
+      crops: [],
       controller: {
         id: `ID-${idSuffix}-NZ`,
         model: 'IntelliDose Hub',
         serial: `ID-${idSuffix}-NZ`,
+        crop: '',
+        crops: [],
         firmware: 'v5.0-Rev3',
         wifiSSID: `${cleanName.split(' ')[0]}_SCADA`,
         rssi: -48,
@@ -837,7 +840,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       stats: {
         totalAreaSqM: 4800,
         activeControllers: 1,
-        crop: cleanCrop,
+        crop: '',
         avgEc: '2.00 mS',
         status: 'ALL ONLINE',
       },
@@ -851,7 +854,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setSelectedControllerKey(createdStruct.controller.serial);
     setNewFarmName('');
     setNewFarmLocation('');
-    setNewFarmCrop('');
     setAddFarmError(null);
     replaceCurrentScreen('facilities');
   };
@@ -860,27 +862,24 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     e.preventDefault();
     if (newFacName.trim().length < 2) return;
     const idSuffix = Date.now().toString().slice(-4);
-    const cropsList = parseCropList(newFacCrop);
-    const cleanCrop = cropsList[0] || selectedFarm.stats.crop;
-    const allFacCrops = cropsList.length > 0 ? cropsList : [cleanCrop];
     const createdStruct: TileStructure = {
       id: `fac-${idSuffix}`,
       name: newFacName.trim(),
-      type: 'greenhouse',
+      type: newFacType,
       tileX: 1,
       tileY: 1,
       wTiles: 4,
       hTiles: 3,
       rotation: 0,
-      zone: 'New Bay',
-      crop: cleanCrop,
-      crops: allFacCrops,
+      zone: newFacZone.trim() || 'Zone 01',
+      crop: '',
+      crops: [],
       controller: {
         id: `ID-${idSuffix}-MY`,
         model: 'IntelliDose Hub',
         serial: `ID-${idSuffix}-MY`,
-        crop: cleanCrop,
-        crops: allFacCrops,
+        crop: '',
+        crops: [],
         firmware: 'v5.0-Rev3',
         wifiSSID: 'Autogrow_Edge_WiFi',
         rssi: -50,
@@ -898,6 +897,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       )
     );
     setNewFacName('');
+    setNewFacZone('');
+    setNewFacType('greenhouse');
     setShowAddFacForm(false);
     setSelectedFacilityId(createdStruct.id);
     setSelectedControllerKey(createdStruct.controller.serial);
@@ -1503,15 +1504,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         {/* ================= TAB 3 (DEFAULT MAIN): MY FARMS + RENAME/DELETE ================= */}
         {activeScreen === 'farms' && (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <div style={{ minWidth: 0, flex: '1 1 140px' }}>
-                <h3 style={{ fontSize: '24px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0', letterSpacing: '-0.02em' }}>
+                <h3 style={{ fontSize: '24px', fontWeight: 800, color: '#111827', margin: 0, letterSpacing: '-0.02em' }}>
                   My farms
                 </h3>
-                <div style={{ fontSize: '11.5px', color: '#15803D', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#15803D', flexShrink: 0 }} />
-                  IntelliLink Telemetry Active
-                </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 <button
@@ -1530,9 +1527,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 >
                   {showFarmsGuide ? 'Close Guide' : '? Guide'}
                 </button>
-                <div style={{ backgroundColor: '#DCFCE7', color: '#15803D', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px' }}>
-                  {connectionStatus === 'CONNECTED' ? 'LIVE EDGE' : 'SAFE DEMO'}
-                </div>
               </div>
             </div>
 
@@ -1595,8 +1589,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       </span>
                       <span style={{ fontSize: '11px', color: '#6B7280' }}>{farm.location}</span>
                     </div>
-                    <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>{farm.name}</h4>
-                    <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '6px' }}>{farm.stats.crop}</div>
+                    <h4 style={{ fontSize: '15.5px', fontWeight: 800, color: '#111827', margin: '0 0 4px 0' }}>{farm.name}</h4>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', fontSize: '11.5px', color: '#4B5563', borderTop: '1px solid #F3F4F6', paddingTop: '8px' }}>
                     <span>{farm.structures.length} Facilities · {ctrlCount} Ctrl</span>
@@ -1605,6 +1598,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                         onClick={() => {
                           setEditingFarmId(isEd ? null : farm.id);
                           setDraftFarmName(farm.name);
+                          setDraftFarmLocation(farm.location);
                         }}
                         style={{ padding: '3px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px' }}
                       >
@@ -1618,12 +1612,21 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
                   {isEd && (
                     <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <input type="text" value={draftFarmName} onChange={(e) => setDraftFarmName(e.target.value)} style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Name:</div>
+                      <input type="text" value={draftFarmName} onChange={(e) => setDraftFarmName(e.target.value)} placeholder="Farm Name" style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Place:</div>
+                      <input type="text" value={draftFarmLocation} onChange={(e) => setDraftFarmLocation(e.target.value)} placeholder="Place / Location" style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
                       <div style={{ display: 'flex', gap: '6px' }}>
                         <button
                           onClick={() => {
                             if (draftFarmName.trim().length < 3) return;
-                            setFarms((prev) => prev.map((f) => (f.id === farm.id ? { ...f, name: draftFarmName.trim() } : f)));
+                            setFarms((prev) =>
+                              prev.map((f) =>
+                                f.id === farm.id
+                                  ? { ...f, name: draftFarmName.trim(), location: draftFarmLocation.trim() || f.location }
+                                  : f
+                              )
+                            );
                             setEditingFarmId(null);
                           }}
                           style={{ flex: 1, padding: '7px', borderRadius: '6px', border: 'none', backgroundColor: '#15803D', color: '#FFFFFF', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
@@ -1651,31 +1654,29 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
         )}
 
         {/* ================= FACILITIES + RENAME/DELETE ================= */}
-        {activeScreen === 'facilities' && (
+        {activeScreen === 'facilities' && (() => {
+          const totalFacCtrls = selectedFarm.structures.reduce((s, st) => s + ensureControllers(st).length, 0);
+          return (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0, flex: '1 1 150px', minWidth: 0 }}>{selectedFarm.name}</h3>
-                <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px', flexShrink: 0 }}>FACILITIES</span>
+              <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>Facilities</h3>
+              <div style={{ fontSize: '11.5px', color: '#6B7280' }}>
+                {selectedFarm.name} · {selectedFarm.structures.length} {selectedFarm.structures.length === 1 ? 'Facility' : 'Facilities'} · {totalFacCtrls} Controllers
               </div>
-              <div style={{ fontSize: '11.5px', color: '#6B7280' }}>{selectedFarm.location} · {selectedFarm.structures.length} Facilities</div>
             </div>
-
-            {showAddFacForm && (
-              <form onSubmit={handleCreateFacility} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <input type="text" placeholder="Facility Name (e.g. Venlo Bay 03)" value={newFacName} onChange={(e) => setNewFacName(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                <input type="text" placeholder="Crop(s) (comma-separated for multiple)" value={newFacCrop} onChange={(e) => setNewFacCrop(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
-                <button type="submit" style={{ padding: '9px', borderRadius: '8px', backgroundColor: '#111827', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Save Facility</button>
-              </form>
-            )}
 
             {selectedFarm.structures.map((struct) => {
               const ctrls = ensureControllers(struct);
-              const gwCountFac = Math.max(
-                1,
-                new Set(ctrls.map((c) => (/^(IL-PI-\d+)/.exec(c.wifiSSID)?.[1]) || 'IL-PI-01')).size
+              const ctrlCrops = Array.from(
+                new Set(
+                  ctrls.flatMap((c) => (c.crops && c.crops.length > 0 ? c.crops : c.crop ? [c.crop] : []))
+                )
               );
-              const facCropsLabel = struct.crops && struct.crops.length > 0 ? struct.crops.join(', ') : struct.crop;
+              const facCropsLabel = ctrlCrops.length > 0
+                ? ctrlCrops.join(', ')
+                : struct.crops && struct.crops.length > 0
+                  ? struct.crops.join(', ')
+                  : struct.crop;
               const facAttnCount = ctrls.filter(
                 (c) => c.status === 'ATTENTION' || unconfiguredSerials.includes(c.serial)
               ).length;
@@ -1694,19 +1695,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
                       <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#111827', flex: 1, minWidth: 120 }}>{struct.name}</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-                        {isAttn && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>{facAttnCount} ATTENTION</span>}
-                        <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'monospace', color: isAttn ? '#D97706' : '#15803D' }}>{struct.metrics.ec.toFixed(2)} mS</span>
-                      </div>
+                      {isAttn && <span style={{ fontSize: '9.5px', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#B45309', padding: '2px 6px', borderRadius: '999px' }}>{facAttnCount} ATTENTION</span>}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>{getStructureTypeLabel(struct.type)} · {facCropsLabel}</div>
+                    <div style={{ fontSize: '11px', color: '#6B7280', marginBottom: '8px' }}>
+                      {getStructureTypeLabel(struct.type)} · {struct.zone}{facCropsLabel ? ` · ${facCropsLabel}` : ''}
+                    </div>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F3F4F6', paddingTop: '6px' }}>
                     <button
                       onClick={() => {
                         setEditingFacId(isEd ? null : struct.id);
                         setDraftFacName(struct.name);
-                        setDraftFacCrop(facCropsLabel);
+                        setDraftFacZone(struct.zone);
                       }}
                       style={{ padding: '2px 7px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
                     >
@@ -1721,18 +1721,27 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       }}
                       style={{ backgroundColor: '#0F172A', color: '#34D399', border: 'none', fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', padding: '2px 8px', borderRadius: '5px', cursor: 'pointer' }}
                     >
-                      {gwCountFac} IntelliLink · {ctrls.length} Devices ›
+                      Device Link ›
                     </button>
                   </div>
                   {isEd && (
                     <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Name:</div>
                       <input type="text" value={draftFacName} onChange={(e) => setDraftFacName(e.target.value)} style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
-                      <input type="text" value={draftFacCrop} placeholder="Crop(s) (comma-separated)" onChange={(e) => setDraftFacCrop(e.target.value)} style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Zone:</div>
+                      <input type="text" value={draftFacZone} onChange={(e) => setDraftFacZone(e.target.value)} style={{ padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }} />
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Crop:</div>
+                      <input
+                        type="text"
+                        value={facCropsLabel || 'Assigned via Device Link'}
+                        readOnly
+                        disabled
+                        style={{ padding: '7px', borderRadius: '6px', border: '1px solid #E2E8F0', backgroundColor: '#F3F4F6', color: '#6B7280', fontSize: '12px' }}
+                      />
                       <div style={{ display: 'flex', gap: '6px' }}>
                         <button
                           onClick={() => {
                             if (draftFacName.trim().length < 2) return;
-                            const cropsList = parseCropList(draftFacCrop);
                             setFarms((prev) =>
                               prev.map((f) =>
                                 f.id === selectedFarm.id
@@ -1743,8 +1752,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                                         ? {
                                           ...st,
                                           name: draftFacName.trim(),
-                                          crop: cropsList[0] || st.crop,
-                                          crops: cropsList.length > 0 ? cropsList : st.crops,
+                                          zone: draftFacZone.trim() || st.zone,
                                         }
                                         : st
                                     ),
@@ -1756,7 +1764,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                           }}
                           style={{ flex: 1, padding: '7px', borderRadius: '6px', border: 'none', backgroundColor: '#15803D', color: '#FFFFFF', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
                         >
-                          Save Rename
+                          Save Facility
                         </button>
                         {selectedFarm.structures.length > 1 && (
                           <button
@@ -1782,7 +1790,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               );
             })}
           </div>
-        )}
+          );
+        })()}
 
         {/* ================= DEVICE LINK (INTELLILINKS -> CONNECTED DEVICES, INFO & TASKS) ================= */}
         {activeScreen === 'controllers' && selectedFacility && (() => {
@@ -1870,13 +1879,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           return (
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: 0, flex: '1 1 140px', minWidth: 0 }}>Device Link</h3>
-                  <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#DCFCE7', color: '#15803D', padding: '2px 8px', borderRadius: '4px', flexShrink: 0 }}>DEVICE LINK</span>
-                </div>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#111827', margin: '0 0 2px 0' }}>Device Link</h3>
                 <div style={{ fontSize: '11px', color: '#6B7280' }}>
-                  {selectedFarm.name} › {selectedFacility.name} · {facilityGateways.length}{' '}
-                  {facilityGateways.length === 1 ? 'IntelliLink' : 'IntelliLinks'}
+                  {selectedFarm.name} › {selectedFacility.name}
                 </div>
               </div>
 
@@ -2741,14 +2746,63 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {addFarmError && <div style={{ color: '#DC2626', fontSize: '11.5px', fontWeight: 700 }}>{addFarmError}</div>}
               <input type="text" placeholder="Farm / Place Name" value={newFarmName} onChange={(e) => setNewFarmName(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
-              <input type="text" placeholder="Location" value={newFarmLocation} onChange={(e) => setNewFarmLocation(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
-              <input type="text" placeholder="Primary Crop" value={newFarmCrop} onChange={(e) => setNewFarmCrop(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
+              <input type="text" placeholder="Place / Location" value={newFarmLocation} onChange={(e) => setNewFarmLocation(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
               <input type="text" placeholder="First Facility Name" value={newFarmFacilityName} onChange={(e) => setNewFarmFacilityName(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12.5px' }} />
               <button type="submit" style={{ padding: '11px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}>Create Farm Estate</button>
             </div>
           </form>
         )}
       </div>
+
+      {showAddFacForm && activeScreen === 'facilities' && (
+        <div
+          onClick={() => setShowAddFacForm(false)}
+          style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 60 }}
+        >
+          <form
+            onSubmit={handleCreateFacility}
+            onClick={(e) => e.stopPropagation()}
+            style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #CBD5E1', padding: '16px', width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '14px', fontWeight: 800, color: '#111827' }}>New Facility in {selectedFarm.name}</span>
+              <button type="button" onClick={() => setShowAddFacForm(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Facility Name *</div>
+            <input type="text" placeholder="e.g. Venlo Bay 03 · Nursery Expansion" value={newFacName} onChange={(e) => setNewFacName(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+            <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Facility Type</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+              {(['greenhouse', 'polyhouse', 'beds', 'silos'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setNewFacType(t)}
+                  style={{
+                    padding: '5px 9px',
+                    borderRadius: '7px',
+                    border: `1px solid ${newFacType === t ? '#15803D' : '#CBD5E1'}`,
+                    backgroundColor: newFacType === t ? '#F0FDF4' : '#FFFFFF',
+                    color: newFacType === t ? '#15803D' : '#374151',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {getStructureTypeLabel(t).split(' ')[0]}
+                </button>
+              ))}
+            </div>
+            <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#374151' }}>Zone</div>
+            <input type="text" placeholder="e.g. Zone 03 · North Wing" value={newFacZone} onChange={(e) => setNewFacZone(e.target.value)} style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }} />
+            <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+              <button type="button" onClick={() => setShowAddFacForm(false)} style={{ flex: 1, padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', backgroundColor: '#FFFFFF', color: '#374151', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Cancel</button>
+              <button type="submit" style={{ flex: 1, padding: '8px', borderRadius: '8px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>Save Facility</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {showDeviceLinkSheet && activeScreen === 'controllers' && selectedFacility && (
         <div
@@ -3032,11 +3086,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               if (activeScreen === 'farms') {
                 navigateTo('add_farm');
               } else if (activeScreen === 'facilities') {
-                setShowAddFacForm((v) => {
-                  const next = !v;
-                  if (next) bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                  return next;
-                });
+                setShowAddFacForm((v) => !v);
               } else if (activeScreen === 'controllers') {
                 setShowDeviceLinkSheet((v) => !v);
               } else if (activeScreen === 'yield_crop') {
