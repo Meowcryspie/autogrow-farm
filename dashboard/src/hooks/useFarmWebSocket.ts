@@ -26,6 +26,24 @@ export interface DiscoveredGateway {
   lastPiIngestAt?: number;
 }
 
+export interface GatewayLicenseInfo {
+  gateway_id?: string;
+  client_org: string;
+  plan_tier: string;
+  contract_status: string;
+  max_controllers: number;
+  approved_version: string;
+  updated_at?: string;
+}
+
+export interface TelemetryHistoryPoint {
+  metric: string;
+  value: number;
+  unit?: string;
+  source: string;
+  recorded_at: string;
+}
+
 export interface GatewayHardwareTelemetry {
   gatewayId: string;
   hardwareUid: string;
@@ -42,6 +60,12 @@ export interface GatewayHardwareTelemetry {
   controllerAttached: boolean;
   usbDevices: Array<{ port: string; model: string; serial: string; status: string }>;
   lastUsbScanAt?: string;
+  dataSource?: 'USB_SERIAL' | 'TEST_GENERATOR' | 'STANDBY' | string;
+  testGeneratorEnabled?: boolean;
+  testRowCount?: number;
+  liveRowCount?: number;
+  maxTestRows?: number;
+  license?: GatewayLicenseInfo | null;
   connectedWsClients: number;
   scadaClients: number;
   mobileClients: number;
@@ -61,6 +85,7 @@ export interface GatewayHardwareTelemetry {
 
 export interface LiveTelemetryState {
   metrics: Record<string, number>;
+  telemetryHistory: Record<string, TelemetryHistoryPoint[]>;
   actuators: Record<string, ActuatorState>;
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
@@ -81,6 +106,11 @@ export interface LiveTelemetryState {
   scanUsbBus: () => Promise<{ ok: boolean; message: string }>;
   sendPing: (message?: string) => Promise<boolean>;
   emitTestAlarm: () => Promise<boolean>;
+  toggleTestTelemetry: (opts: { enabled?: boolean; clearTestData?: boolean }) => Promise<{ ok: boolean; testGeneratorEnabled?: boolean; testRowCount?: number; error?: string }>;
+  refreshHistory: () => Promise<void>;
+  scanWifiNetworks: () => Promise<{ ok: boolean; networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>; error?: string }>;
+  configureWifi: (ssid: string, password: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  updateLicense: (patch: Partial<GatewayLicenseInfo>) => Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }>;
 }
 
 const STORAGE_LAN_KEY = 'autogrow_scada_lan_url';
@@ -90,8 +120,15 @@ const STORAGE_GW_KEY = 'autogrow_scada_gateway_id';
 function normalizeHttpUrl(raw: string): string {
   const clean = raw.trim().replace(/\/+$/, '');
   if (!clean) return '';
+  const withScheme = /^https?:\/\//i.test(clean)
+    ? clean
+    : /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$|^[a-z0-9.-]+\.local(?::\d+)?$/i.test(clean)
+      ? clean.includes(':')
+        ? `http://${clean}`
+        : `http://${clean}:8080`
+      : clean;
   try {
-    const parsed = new URL(clean);
+    const parsed = new URL(withScheme);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
     return parsed.origin;
   } catch {
@@ -158,6 +195,8 @@ export function useFarmWebSocket(): LiveTelemetryState {
   const [routeMode, setRouteMode] = useState<GatewayRouteMode>('DEMO');
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [gatewayTelemetry, setGatewayTelemetry] = useState<GatewayHardwareTelemetry | null>(null);
+  const [telemetryHistory, setTelemetryHistory] = useState<Record<string, TelemetryHistoryPoint[]>>({});
+  const lastHistoryFetchRef = useRef<number>(0);
 
   const [telemetry, setTelemetry] = useState<{
     metrics: Record<string, number>;
@@ -361,6 +400,14 @@ export function useFarmWebSocket(): LiveTelemetryState {
         ws.onopen = () => {
           if (generationRef.current !== myGen) return;
           setTelemetry((prev) => ({ ...prev, connectionStatus: 'CONNECTED' }));
+          const histTarget = withGatewayQuery(`${chosenBase}/api/telemetry/history?metric=all&limit=40`, chosenMode, gwId);
+          fetch(histTarget)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (generationRef.current !== myGen || !json?.series) return;
+              setTelemetryHistory(json.series);
+            })
+            .catch(() => undefined);
         };
 
         ws.onmessage = (event) => {
@@ -368,14 +415,28 @@ export function useFarmWebSocket(): LiveTelemetryState {
           try {
             const data = JSON.parse(String(event.data));
             if (data && data.type === 'TELEMETRY_TICK') {
-              setTelemetry({
-                metrics: data.metrics || {},
+              const incomingMetrics = data.metrics || {};
+              setTelemetry((prev) => ({
+                metrics:
+                  Object.keys(incomingMetrics).length > 0
+                    ? {
+                        ...incomingMetrics,
+                        water_temp:
+                          typeof incomingMetrics.water_temp === 'number'
+                            ? incomingMetrics.water_temp
+                            : incomingMetrics.temp_water,
+                        ppfd:
+                          typeof incomingMetrics.ppfd === 'number'
+                            ? incomingMetrics.ppfd
+                            : incomingMetrics.par,
+                      }
+                    : prev.metrics,
                 actuators: data.actuators || {},
                 active_alarms: Array.isArray(data.active_alarms) ? data.active_alarms : [],
                 setpoint: data.setpoint || null,
                 lastUpdated: data.timestamp || new Date().toISOString(),
                 connectionStatus: 'CONNECTED'
-              });
+              }));
               setGatewayTelemetry({
                 gatewayId: String(data.gateway_id || 'intellilink-pi'),
                 hardwareUid: String(data.hardware_uid || ''),
@@ -392,6 +453,12 @@ export function useFarmWebSocket(): LiveTelemetryState {
                 controllerAttached: Boolean(data.hardware_attached),
                 usbDevices: Array.isArray(data.usb_devices) ? data.usb_devices : [],
                 lastUsbScanAt: data.last_usb_scan_at,
+                dataSource: typeof data.data_source === 'string' ? data.data_source : 'STANDBY',
+                testGeneratorEnabled: Boolean(data.test_generator_enabled),
+                testRowCount: typeof data.test_row_count === 'number' ? data.test_row_count : 0,
+                liveRowCount: typeof data.live_row_count === 'number' ? data.live_row_count : 0,
+                maxTestRows: typeof data.max_test_rows === 'number' ? data.max_test_rows : 2000,
+                license: data.license || null,
                 connectedWsClients: typeof data.connected_ws_clients === 'number' ? data.connected_ws_clients : 0,
                 scadaClients: typeof data.scada_clients === 'number' ? data.scada_clients : 0,
                 mobileClients: typeof data.mobile_clients === 'number' ? data.mobile_clients : 0,
@@ -401,6 +468,23 @@ export function useFarmWebSocket(): LiveTelemetryState {
                 relayMode: Boolean(data.relay_mode),
                 piRelayOnline: data.pi_relay_online !== false
               });
+              const reason = String(data.reason || '');
+              const nowMs = Date.now();
+              if (
+                reason.startsWith('TEST_TELEMETRY') ||
+                reason === 'TEST_DATA_CLEARED' ||
+                (data.test_generator_enabled && nowMs - lastHistoryFetchRef.current > 4500)
+              ) {
+                lastHistoryFetchRef.current = nowMs;
+                const histTarget = withGatewayQuery(`${chosenBase}/api/telemetry/history?metric=all&limit=40`, chosenMode, gwId);
+                fetch(histTarget)
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((json) => {
+                    if (generationRef.current !== myGen || !json?.series) return;
+                    setTelemetryHistory(json.series);
+                  })
+                  .catch(() => undefined);
+              }
             }
           } catch {
             // ignore malformed websocket packet
@@ -518,8 +602,112 @@ export function useFarmWebSocket(): LiveTelemetryState {
     }
   }, [activeHttpBase, routeMode, selectedGatewayId]);
 
+  const refreshHistory = useCallback(async () => {
+    if (!activeHttpBase || routeMode === 'DEMO') return;
+    try {
+      const target = withGatewayQuery(`${activeHttpBase}/api/telemetry/history?metric=all&limit=40`, routeMode, selectedGatewayId);
+      const res = await fetch(target);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.series) setTelemetryHistory(json.series);
+      }
+    } catch {
+      // ignore fetch error
+    }
+  }, [activeHttpBase, routeMode, selectedGatewayId]);
+
+  const toggleTestTelemetry = useCallback(
+    async (opts: { enabled?: boolean; clearTestData?: boolean }) => {
+      if (!activeHttpBase || routeMode === 'DEMO') {
+        return { ok: false, error: 'Connect to a Pi Gateway or Cloud Relay first.' };
+      }
+      try {
+        const target = withGatewayQuery(`${activeHttpBase}/api/proto/test-telemetry`, routeMode, selectedGatewayId);
+        const res = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(typeof opts.enabled === 'boolean' ? { enabled: opts.enabled } : {}),
+            clear_test_data: Boolean(opts.clearTestData),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        }
+        await refreshHistory();
+        return {
+          ok: true,
+          testGeneratorEnabled: Boolean(json?.test_generator_enabled),
+          testRowCount: typeof json?.test_row_count === 'number' ? json.test_row_count : undefined,
+        };
+      } catch {
+        return { ok: false, error: 'Gateway unreachable when toggling test telemetry.' };
+      }
+    },
+    [activeHttpBase, routeMode, selectedGatewayId, refreshHistory]
+  );
+
+  const scanWifiNetworks = useCallback(async () => {
+    if (!activeHttpBase || routeMode === 'DEMO' || routeMode === 'CLOUD_RELAY') {
+      return { ok: false, networks: [], error: 'Connect directly to the Pi over local LAN/AP to scan Wi-Fi SSIDs.' };
+    }
+    try {
+      const res = await fetch(`${activeHttpBase}/api/wifi/scan`);
+      if (!res.ok) return { ok: false, networks: [], error: `Wi-Fi scan HTTP ${res.status}` };
+      const json = await res.json();
+      return { ok: true, networks: Array.isArray(json?.networks) ? json.networks : [] };
+    } catch {
+      return { ok: false, networks: [], error: 'Pi unreachable during Wi-Fi scan.' };
+    }
+  }, [activeHttpBase, routeMode]);
+
+  const configureWifi = useCallback(
+    async (ssid: string, password: string) => {
+      if (!activeHttpBase || routeMode === 'DEMO' || routeMode === 'CLOUD_RELAY') {
+        return { ok: false, error: 'Connect directly to the Pi over local LAN/AP to configure farm Wi-Fi.' };
+      }
+      try {
+        const res = await fetch(`${activeHttpBase}/api/wifi/configure`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ssid, password }),
+        });
+        const json = await res.json();
+        if (!res.ok) return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        return { ok: true, message: json?.message || `Saved Wi-Fi ${ssid}` };
+      } catch {
+        return { ok: false, error: 'Pi unreachable while saving Wi-Fi credentials.' };
+      }
+    },
+    [activeHttpBase, routeMode]
+  );
+
+  const updateLicense = useCallback(
+    async (patch: Partial<GatewayLicenseInfo>) => {
+      if (!activeHttpBase || routeMode === 'DEMO') {
+        return { ok: false, error: 'Connect to a Pi Gateway or Cloud Relay first.' };
+      }
+      try {
+        const target = withGatewayQuery(`${activeHttpBase}/api/license`, routeMode, selectedGatewayId);
+        const res = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const json = await res.json();
+        if (!res.ok) return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        return { ok: true, license: json?.license };
+      } catch {
+        return { ok: false, error: 'Gateway unreachable when updating license.' };
+      }
+    },
+    [activeHttpBase, routeMode, selectedGatewayId]
+  );
+
   return {
     ...telemetry,
+    telemetryHistory,
     routeMode,
     activeHttpBase,
     lanUrl,
@@ -534,6 +722,11 @@ export function useFarmWebSocket(): LiveTelemetryState {
     resetToDemo,
     scanUsbBus,
     sendPing,
-    emitTestAlarm
+    emitTestAlarm,
+    toggleTestTelemetry,
+    refreshHistory,
+    scanWifiNetworks,
+    configureWifi,
+    updateLicense
   };
 }

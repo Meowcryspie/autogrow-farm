@@ -26,6 +26,16 @@ interface GatewayOutbox {
   setpoint: ZoneSetpoint | null;
   scanRequested: boolean;
   ping: { source: string; message: string } | null;
+  testTelemetry: { enabled?: boolean; clear_test_data?: boolean } | null;
+  license: Record<string, unknown> | null;
+}
+
+interface TelemetryHistoryRow {
+  metric: string;
+  value: number;
+  unit: string;
+  source: string;
+  recorded_at: string;
 }
 
 interface RelaySnapshot {
@@ -44,6 +54,13 @@ interface RelaySnapshot {
   hardware_attached: boolean;
   usb_devices: Array<{ port: string; model: string; serial: string; status: string }>;
   last_usb_scan_at?: string;
+  metrics: Record<string, number>;
+  data_source: string;
+  test_generator_enabled: boolean;
+  test_row_count: number;
+  live_row_count: number;
+  max_test_rows: number;
+  license?: Record<string, unknown> | null;
   actuators: Record<string, ActuatorState>;
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
@@ -70,11 +87,12 @@ interface ClientMeta {
 const clientMetaMap = new Map<WebSocket, ClientMeta>();
 const gatewaySnapshots = new Map<string, RelaySnapshot>();
 const gatewayOutboxes = new Map<string, GatewayOutbox>();
+const gatewayHistory = new Map<string, TelemetryHistoryRow[]>();
 
 function getOutbox(gatewayId: string): GatewayOutbox {
   let box = gatewayOutboxes.get(gatewayId);
   if (!box) {
-    box = { commands: [], ackAlarms: [], setpoint: null, scanRequested: false, ping: null };
+    box = { commands: [], ackAlarms: [], setpoint: null, scanRequested: false, ping: null, testTelemetry: null, license: null };
     gatewayOutboxes.set(gatewayId, box);
   }
   return box;
@@ -143,7 +161,13 @@ function buildRelayTick(reason: string, targetGatewayId?: string): string {
     last_ping: snap?.last_ping ?? null,
     last_command: snap?.last_command ?? null,
     timestamp: new Date().toISOString(),
-    metrics: {},
+    data_source: snap?.data_source ?? 'STANDBY',
+    test_generator_enabled: snap?.test_generator_enabled ?? false,
+    test_row_count: snap?.test_row_count ?? 0,
+    live_row_count: snap?.live_row_count ?? 0,
+    max_test_rows: snap?.max_test_rows ?? 2000,
+    license: snap?.license ?? null,
+    metrics: snap?.metrics ?? {},
     actuators: snap?.actuators ?? {},
     active_alarms: snap?.active_alarms ?? [],
     setpoint: snap?.setpoint ?? null
@@ -213,6 +237,13 @@ app.post('/api/relay/ingest', (req, res) => {
     hardware_attached: Boolean(b.hardware_attached),
     usb_devices: Array.isArray(b.usb_devices) ? b.usb_devices : [],
     last_usb_scan_at: b.last_usb_scan_at,
+    metrics: b.metrics && typeof b.metrics === 'object' ? b.metrics : {},
+    data_source: String(b.data_source || 'STANDBY'),
+    test_generator_enabled: Boolean(b.test_generator_enabled),
+    test_row_count: typeof b.test_row_count === 'number' ? b.test_row_count : 0,
+    live_row_count: typeof b.live_row_count === 'number' ? b.live_row_count : 0,
+    max_test_rows: typeof b.max_test_rows === 'number' ? b.max_test_rows : 2000,
+    license: b.license || null,
     actuators: b.actuators || {},
     active_alarms: Array.isArray(b.active_alarms) ? b.active_alarms : [],
     setpoint: b.setpoint || null,
@@ -221,17 +252,28 @@ app.post('/api/relay/ingest', (req, res) => {
     last_pi_ingest_at: new Date().toISOString()
   });
 
+  if (Array.isArray(b.telemetry_readings) && b.telemetry_readings.length > 0) {
+    const existing = gatewayHistory.get(gwId) || [];
+    const incoming = b.telemetry_readings.filter((r: any) => r && typeof r.metric === 'string' && typeof r.value === 'number');
+    const merged = [...existing, ...incoming];
+    gatewayHistory.set(gwId, merged.slice(-2000));
+  }
+
   const box = getOutbox(gwId);
   const out = {
     commands: box.commands.splice(0, box.commands.length),
     ack_alarms: box.ackAlarms.splice(0, box.ackAlarms.length),
     setpoint: box.setpoint,
     scan_requested: box.scanRequested,
-    ping: box.ping
+    ping: box.ping,
+    test_telemetry: box.testTelemetry,
+    license: box.license
   };
   box.setpoint = null;
   box.scanRequested = false;
   box.ping = null;
+  box.testTelemetry = null;
+  box.license = null;
 
   broadcastRelayTick('PI_RELAY_INGEST', gwId);
   res.json(out);
@@ -276,6 +318,12 @@ app.get('/api/status', (req, res) => {
     uptime_seconds: snap?.uptime_seconds ?? 0,
     usb_devices: snap?.usb_devices ?? [],
     controller_attached: snap?.hardware_attached ?? false,
+    data_source: snap?.data_source ?? 'STANDBY',
+    test_generator_enabled: snap?.test_generator_enabled ?? false,
+    test_row_count: snap?.test_row_count ?? 0,
+    live_row_count: snap?.live_row_count ?? 0,
+    max_test_rows: snap?.max_test_rows ?? 2000,
+    license: snap?.license ?? null,
     connected_ws_clients: wss.clients.size,
     timestamp: new Date().toISOString()
   });
@@ -284,12 +332,22 @@ app.get('/api/status', (req, res) => {
 app.get('/api/telemetry/live', (req, res) => {
   const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined);
   const snap = gwId ? gatewaySnapshots.get(gwId) : undefined;
+  const mMap = snap?.metrics ?? {};
   res.json({
     farm_id: 'farm-akl-001',
     zone_id: 'zone-1',
     gateway_id: snap?.gateway_id || gwId || 'waiting-for-pi-uplink',
     relay_mode: true,
-    readings: [],
+    data_source: snap?.data_source ?? 'STANDBY',
+    test_generator_enabled: snap?.test_generator_enabled ?? false,
+    test_row_count: snap?.test_row_count ?? 0,
+    metrics: mMap,
+    readings: Object.entries(mMap).map(([metric, value]) => ({
+      metric,
+      value,
+      source: snap?.data_source ?? 'STANDBY',
+      recorded_at: snap?.last_pi_ingest_at || new Date().toISOString()
+    })),
     actuators: snap?.actuators ?? {},
     alarms: snap?.active_alarms ?? [],
     setpoint: snap?.setpoint ?? null
@@ -297,12 +355,49 @@ app.get('/api/telemetry/live', (req, res) => {
 });
 
 app.get('/api/telemetry/history', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined);
+  const metric = String(req.query.metric || 'ec');
+  const limit = Math.max(1, Math.min(500, Number(req.query.limit || 60)));
+  const rows = gwId ? (gatewayHistory.get(gwId) || []) : [];
+  if (metric === 'all') {
+    const series: Record<string, TelemetryHistoryRow[]> = {};
+    for (const k of ['ec', 'ph', 'vpd', 'vwc', 'temp_air', 'co2']) {
+      series[k] = rows.filter((r) => r.metric === k).slice(-limit);
+    }
+    res.json({ farm_id: 'farm-akl-001', zone_id: 'zone-1', metric: 'all', series });
+    return;
+  }
   res.json({
     farm_id: 'farm-akl-001',
     zone_id: 'zone-1',
-    metric: String(req.query.metric || 'vpd'),
-    history: []
+    metric,
+    history: rows.filter((r) => r.metric === metric).slice(-limit)
   });
+});
+
+app.get('/api/license', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined);
+  const snap = gwId ? gatewaySnapshots.get(gwId) : undefined;
+  res.json(snap?.license || {});
+});
+
+app.post('/api/license', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined) || 'intellilink-pi';
+  getOutbox(gwId).license = req.body || {};
+  res.json({ success: true, queued: true, gateway_id: gwId, license: req.body });
+});
+
+app.post('/api/proto/test-telemetry', (req, res) => {
+  const gwId = resolveGatewayId(typeof req.query.gatewayId === 'string' ? req.query.gatewayId : undefined) || 'intellilink-pi';
+  const payload = {
+    enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+    clear_test_data: Boolean(req.body?.clear_test_data)
+  };
+  if (payload.clear_test_data) {
+    gatewayHistory.set(gwId, (gatewayHistory.get(gwId) || []).filter((r) => r.source !== 'TEST_GENERATOR'));
+  }
+  getOutbox(gwId).testTelemetry = payload;
+  res.json({ ok: true, queued: true, gateway_id: gwId, ...payload });
 });
 
 app.post('/api/commands', (req, res) => {

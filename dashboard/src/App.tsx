@@ -3,12 +3,17 @@ import { PhoneAppView } from './components/PhoneAppView';
 import { FarmOSControlCenter } from './components/FarmOSControlCenter';
 import { FARMS_DATA, type FarmLocationData } from './components/FarmDigitalTwinMap';
 import { SetpointsModal } from './components/SetpointsModal';
+import { ScadaLoginScreen } from './components/ScadaLoginScreen';
 import { useFarmWebSocket } from './hooks/useFarmWebSocket';
+import { loadScadaSession, saveScadaSession, type AppSession } from './types/auth';
 import type { ZoneSetpoint } from '@autogrow/shared';
 
 export default function App() {
+  const [session, setSession] = useState<AppSession | null>(() => loadScadaSession());
+
   const {
     metrics,
+    telemetryHistory,
     actuators,
     active_alarms,
     setpoint,
@@ -27,7 +32,11 @@ export default function App() {
     resetToDemo,
     scanUsbBus,
     sendPing,
-    emitTestAlarm
+    emitTestAlarm,
+    toggleTestTelemetry,
+    scanWifiNetworks,
+    configureWifi,
+    updateLicense
   } = useFarmWebSocket();
 
   const [farms, setFarms] = useState<FarmLocationData[]>(() =>
@@ -111,6 +120,15 @@ export default function App() {
     }
   };
 
+  const handleSignOut = () => {
+    saveScadaSession(null);
+    setSession(null);
+  };
+
+  if (!session) {
+    return <ScadaLoginScreen onSignedIn={setSession} />;
+  }
+
   if (isMobileScreen) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: '#FFFFFF' }}>
@@ -120,6 +138,7 @@ export default function App() {
           activeFarmIndex={currentFarmIndex}
           onActiveFarmIndexChange={setCurrentFarmIndex}
           metrics={metrics}
+          telemetryHistory={telemetryHistory}
           actuators={actuators}
           active_alarms={active_alarms}
           setpoint={setpoint}
@@ -127,8 +146,15 @@ export default function App() {
           routeMode={routeMode}
           activeHttpBase={activeHttpBase}
           gatewayTelemetry={gatewayTelemetry}
+          userRole={session.role}
+          sessionEmail={session.email}
+          onSignOut={handleSignOut}
           onScanGateway={scanUsbBus}
           onPingGateway={() => sendPing('Ping from SCADA Mobile View')}
+          onToggleTestTelemetry={toggleTestTelemetry}
+          onScanWifi={scanWifiNetworks}
+          onConfigureWifi={configureWifi}
+          onUpdateLicense={updateLicense}
           onTriggerCommand={handleTriggerCommand}
           onAcknowledgeAlarm={handleAcknowledgeAlarm}
           isStandaloneMobile={true}
@@ -167,7 +193,7 @@ export default function App() {
               ← Back to FarmOS 3D Digital Twin Map
             </button>
             <span style={{ fontSize: '12px', color: '#64748B' }}>
-              Autogrow Mobile App v3.0 Preview Mode
+              Autogrow Mobile App v3.0 Preview Mode · {session.role.toUpperCase()}
             </span>
           </div>
 
@@ -177,6 +203,7 @@ export default function App() {
             activeFarmIndex={currentFarmIndex}
             onActiveFarmIndexChange={setCurrentFarmIndex}
             metrics={metrics}
+            telemetryHistory={telemetryHistory}
             actuators={actuators}
             active_alarms={active_alarms}
             setpoint={setpoint}
@@ -184,8 +211,15 @@ export default function App() {
             routeMode={routeMode}
             activeHttpBase={activeHttpBase}
             gatewayTelemetry={gatewayTelemetry}
+            userRole={session.role}
+            sessionEmail={session.email}
+            onSignOut={handleSignOut}
             onScanGateway={scanUsbBus}
             onPingGateway={() => sendPing('Ping from SCADA Mobile View')}
+            onToggleTestTelemetry={toggleTestTelemetry}
+            onScanWifi={scanWifiNetworks}
+            onConfigureWifi={configureWifi}
+            onUpdateLicense={updateLicense}
             onTriggerCommand={handleTriggerCommand}
             onAcknowledgeAlarm={handleAcknowledgeAlarm}
             isStandaloneMobile={false}
@@ -193,11 +227,14 @@ export default function App() {
         </main>
       ) : (
         <FarmOSControlCenter
+          session={session}
+          onSignOut={handleSignOut}
           farms={farms}
           onFarmsChange={setFarms}
           activeFarmIndex={currentFarmIndex}
           onActiveFarmIndexChange={setCurrentFarmIndex}
           metrics={metrics}
+          telemetryHistory={telemetryHistory}
           actuators={actuators}
           active_alarms={active_alarms}
           setpoint={setpoint}
@@ -217,6 +254,10 @@ export default function App() {
           onScanUsbBus={scanUsbBus}
           onSendPing={sendPing}
           onEmitTestAlarm={emitTestAlarm}
+          onToggleTestTelemetry={toggleTestTelemetry}
+          onScanWifi={scanWifiNetworks}
+          onConfigureWifi={configureWifi}
+          onUpdateLicense={updateLicense}
           onToggleViewMode={setViewMode}
           onOpenSetpoints={() => setIsSetpointsOpen(true)}
           onTriggerCommand={handleTriggerCommand}

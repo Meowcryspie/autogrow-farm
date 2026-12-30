@@ -15,7 +15,9 @@ import glob
 import hashlib
 import http.server
 import json
+import math
 import os
+import random
 import signal
 import socket
 import socketserver
@@ -41,6 +43,22 @@ DB_PATH = os.path.join(DATA_DIR, 'proto_edge.sqlite')
 
 WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 MAX_DOSE_CAP_SEC = 300
+MAX_TEST_ROWS = 2000
+MAX_LIVE_ROWS = 20000
+TEST_GENERATOR_INTERVAL_SEC = 5.0
+TEST_GENERATOR_TTL_SEC = 1800
+METRIC_UNITS = {
+    'ec': 'mS/cm',
+    'ph': 'pH',
+    'vpd': 'kPa',
+    'temp_air': 'C',
+    'temp_water': 'C',
+    'humidity': '%',
+    'co2': 'ppm',
+    'par': 'umol/m2/s',
+    'vwc': '%',
+    'rootzone_pore_ec': 'mS/cm',
+}
 DEFAULT_ACTUATORS = [
     'pump-acid',
     'pump-nutrient-a',
@@ -298,8 +316,53 @@ class ProtoDatabase(object):
           summary TEXT NOT NULL,
           created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS telemetry_readings (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          farm_id TEXT NOT NULL,
+          zone_id TEXT NOT NULL,
+          metric TEXT NOT NULL,
+          value REAL NOT NULL,
+          unit TEXT NOT NULL,
+          source TEXT NOT NULL,
+          recorded_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_telemetry_metric_id
+          ON telemetry_readings(metric, id DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_telemetry_source_id
+          ON telemetry_readings(source, id DESC);
+
+        CREATE TABLE IF NOT EXISTS gateway_license (
+          gateway_id TEXT PRIMARY KEY,
+          client_org TEXT NOT NULL,
+          plan_tier TEXT NOT NULL,
+          contract_status TEXT NOT NULL,
+          max_controllers INTEGER NOT NULL,
+          approved_version TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
         """)
         self._conn.commit()
+        self._ensure_default_license()
+
+    def _ensure_default_license(self):
+        cur = self._conn.execute(
+            'SELECT * FROM gateway_license WHERE gateway_id = ?',
+            (GATEWAY_ID,),
+        )
+        if cur.fetchone() is None:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO gateway_license (
+                  gateway_id, client_org, plan_tier, contract_status,
+                  max_controllers, approved_version, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (GATEWAY_ID, 'Highlands Commercial Glasshouses', 'Commercial Pro', 'ACTIVE', 6, '1.0.0', utc_now_iso()),
+            )
+            self._conn.commit()
 
     def _ensure_default_setpoint(self):
         cur = self._conn.execute(
@@ -465,6 +528,137 @@ class ProtoDatabase(object):
             self._conn.commit()
             return cur.rowcount > 0
 
+    def insert_telemetry_batch(self, metric_map, source='TEST_GENERATOR'):
+        now_iso = utc_now_iso()
+        max_rows = MAX_TEST_ROWS if source == 'TEST_GENERATOR' else MAX_LIVE_ROWS
+        rows_to_insert = []
+        for metric, val in metric_map.items():
+            rows_to_insert.append((
+                FARM_ID,
+                ZONE_ID,
+                str(metric),
+                float(val),
+                METRIC_UNITS.get(metric, ''),
+                source,
+                now_iso,
+            ))
+        if not rows_to_insert:
+            return []
+        with self._lock:
+            self._conn.executemany(
+                """
+                INSERT INTO telemetry_readings (
+                  farm_id, zone_id, metric, value, unit, source, recorded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
+            # Rolling FIFO ring buffer: delete oldest rows beyond max_rows for this source
+            self._conn.execute(
+                """
+                DELETE FROM telemetry_readings
+                WHERE source = ?
+                  AND id NOT IN (
+                    SELECT id FROM telemetry_readings
+                    WHERE source = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                  )
+                """,
+                (source, source, max_rows),
+            )
+            self._conn.commit()
+        return [
+            {
+                'farm_id': r[0],
+                'zone_id': r[1],
+                'metric': r[2],
+                'value': r[3],
+                'unit': r[4],
+                'source': r[5],
+                'recorded_at': r[6],
+            }
+            for r in rows_to_insert
+        ]
+
+    def get_history(self, metric='ec', limit=60, source=None):
+        safe_limit = max(1, min(500, int(limit)))
+        with self._lock:
+            if source:
+                rows = self._conn.execute(
+                    """
+                    SELECT metric, value, unit, source, recorded_at
+                    FROM telemetry_readings
+                    WHERE farm_id = ? AND metric = ? AND source = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (FARM_ID, metric, source, safe_limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT metric, value, unit, source, recorded_at
+                    FROM telemetry_readings
+                    WHERE farm_id = ? AND metric = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (FARM_ID, metric, safe_limit),
+                ).fetchall()
+        result = [dict(r) for r in reversed(rows)]
+        return result
+
+    def get_reading_counts(self):
+        with self._lock:
+            test_cnt = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM telemetry_readings WHERE source = 'TEST_GENERATOR'"
+            ).fetchone()['c']
+            live_cnt = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM telemetry_readings WHERE source = 'USB_SERIAL'"
+            ).fetchone()['c']
+        return {'test_row_count': int(test_cnt), 'live_row_count': int(live_cnt)}
+
+    def clear_test_readings(self):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM telemetry_readings WHERE source = 'TEST_GENERATOR'"
+            )
+            self._conn.commit()
+            return int(cur.rowcount or 0)
+
+    def get_license(self):
+        with self._lock:
+            row = self._conn.execute(
+                'SELECT * FROM gateway_license WHERE gateway_id = ?',
+                (GATEWAY_ID,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def save_license(self, payload):
+        current = self.get_license() or {}
+        client_org = str(payload.get('client_org') or current.get('client_org') or 'Highlands Commercial Glasshouses').strip()
+        plan_tier = str(payload.get('plan_tier') or current.get('plan_tier') or 'Commercial Pro').strip()
+        contract_status = str(payload.get('contract_status') or current.get('contract_status') or 'ACTIVE').strip().upper()
+        try:
+            max_ctrls = max(1, min(64, int(payload.get('max_controllers') or current.get('max_controllers') or 6)))
+        except Exception:
+            max_ctrls = 6
+        approved_version = str(payload.get('approved_version') or current.get('approved_version') or '1.0.0').strip()
+        now_iso = utc_now_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO gateway_license (
+                  gateway_id, client_org, plan_tier, contract_status,
+                  max_controllers, approved_version, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (GATEWAY_ID, client_org, plan_tier, contract_status, max_ctrls, approved_version, now_iso),
+            )
+            self._conn.commit()
+        return self.get_license()
+
 
 def build_ws_frame(text_payload, opcode=0x1):
     data = text_payload.encode('utf-8') if isinstance(text_payload, str) else text_payload
@@ -548,6 +742,12 @@ class EdgeProtoRuntime(object):
         self.last_usb_scan_at = utc_now_iso()
         self.cloud_relay_url = CLOUD_RELAY_URL
         self.cloud_relay_status = 'DISABLED' if not CLOUD_RELAY_URL else 'CONFIGURED'
+        self.test_generator_enabled = False
+        self.test_generator_started_at = 0.0
+        self.last_test_sample_at = 0.0
+        self.test_phase = 0.0
+        self.latest_metrics = {}
+        self.pending_relay_readings = []
         self.db.log_event(
             GATEWAY_ID,
             'BOOT',
@@ -555,6 +755,106 @@ class EdgeProtoRuntime(object):
                 sys.version.split()[0], sqlite3.sqlite_version
             ),
         )
+
+    def _compute_next_test_metrics(self):
+        sp = self.db.get_setpoint() or {}
+        t_ec = float(sp.get('target_ec') or 2.2)
+        t_ph = float(sp.get('target_ph') or 5.8)
+        t_vpd = float(sp.get('target_vpd') or 1.15)
+        t_temp = float(sp.get('target_temp_day') or 24.0)
+        t_vwc = float(sp.get('target_vwc_irrigation') or 62.0)
+
+        with self.lock:
+            self.test_phase += 0.35
+            ph_val = self.test_phase
+            prev = dict(self.latest_metrics)
+            nut_active = self.actuators.get('pump-nutrient-a', {}).get('status') == 'ACTIVE' or self.actuators.get('pump-nutrient-b', {}).get('status') == 'ACTIVE'
+            acid_active = self.actuators.get('pump-acid', {}).get('status') == 'ACTIVE'
+            irrig_active = self.actuators.get('valve-irrigation-1', {}).get('status') == 'ACTIVE'
+
+        ec_base = prev.get('ec', t_ec - 0.12)
+        ec_drift = (0.04 if nut_active else 0.0) + math.sin(ph_val) * 0.03 + random.uniform(-0.01, 0.015)
+        ec = round(max(0.6, min(3.5, ec_base + (t_ec - ec_base) * 0.12 + ec_drift)), 2)
+
+        ph_base = prev.get('ph', t_ph + 0.08)
+        ph_drift = (-0.05 if acid_active else 0.008) + math.cos(ph_val * 0.8) * 0.02 + random.uniform(-0.01, 0.01)
+        ph = round(max(4.8, min(7.2, ph_base + (t_ph - ph_base) * 0.15 + ph_drift)), 2)
+
+        temp_air = round(t_temp + math.sin(ph_val * 0.5) * 0.6 + random.uniform(-0.15, 0.15), 1)
+        temp_water = round(max(16.0, temp_air - 2.1 + random.uniform(-0.1, 0.1)), 1)
+        vpd = round(max(0.4, min(2.0, t_vpd + math.sin(ph_val * 0.7) * 0.08 + random.uniform(-0.02, 0.02))), 2)
+        humidity = round(max(40.0, min(92.0, 74.0 - (vpd - 0.9) * 14.0 + random.uniform(-0.5, 0.5))), 1)
+        co2 = int(round(780 + math.cos(ph_val * 0.4) * 55 + random.uniform(-10, 10)))
+        par = int(round(max(0, 520 + math.sin(ph_val * 0.3) * 110 + random.uniform(-12, 12))))
+
+        vwc_base = prev.get('vwc', t_vwc + 1.5)
+        vwc_delta = (0.9 if irrig_active else -0.08) + random.uniform(-0.12, 0.12)
+        vwc = round(max(30.0, min(88.0, vwc_base + vwc_delta)), 1)
+        pore_ec = round(min(4.2, ec + 0.28 + random.uniform(-0.02, 0.02)), 2)
+
+        return {
+            'ec': ec,
+            'ph': ph,
+            'vpd': vpd,
+            'temp_air': temp_air,
+            'temp_water': temp_water,
+            'humidity': humidity,
+            'co2': co2,
+            'par': par,
+            'vwc': vwc,
+            'rootzone_pore_ec': pore_ec,
+        }
+
+    def set_test_generator(self, enabled=None, clear_test_data=False, triggered_by='api'):
+        deleted = 0
+        if clear_test_data:
+            deleted = self.db.clear_test_readings()
+            with self.lock:
+                self.pending_relay_readings = []
+            self.db.log_event(triggered_by, 'TEST_DATA_CLEARED', 'Cleared {} test rows from SQLite FIFO'.format(deleted))
+
+        if enabled is True:
+            with self.lock:
+                has_usb = len(self.usb_devices) > 0
+            if has_usb:
+                return {
+                    'ok': False,
+                    'test_generator_enabled': False,
+                    'deleted_rows': deleted,
+                    'error': 'Physical USB controller is attached — test generator stays OFF.',
+                }
+            sample = self._compute_next_test_metrics()
+            inserted = self.db.insert_telemetry_batch(sample, source='TEST_GENERATOR')
+            with self.lock:
+                self.test_generator_enabled = True
+                self.test_generator_started_at = time.time()
+                self.last_test_sample_at = time.time()
+                self.latest_metrics = sample
+                self.pending_relay_readings.extend(inserted)
+                if len(self.pending_relay_readings) > 120:
+                    self.pending_relay_readings = self.pending_relay_readings[-120:]
+            self.db.log_event(triggered_by, 'TEST_GEN_ON', 'Test reading generator turned ON (5s SQLite FIFO)')
+            self.broadcast_tick(reason='TEST_TELEMETRY_ON')
+        elif enabled is False:
+            with self.lock:
+                self.test_generator_enabled = False
+                self.latest_metrics = {}
+            self.db.log_event(triggered_by, 'TEST_GEN_OFF', 'Test reading generator turned OFF (STANDBY)')
+            self.broadcast_tick(reason='TEST_TELEMETRY_OFF')
+        elif clear_test_data:
+            self.broadcast_tick(reason='TEST_DATA_CLEARED')
+
+        counts = self.db.get_reading_counts()
+        with self.lock:
+            is_on = self.test_generator_enabled
+        return {
+            'ok': True,
+            'test_generator_enabled': is_on,
+            'deleted_rows': deleted,
+            'test_row_count': counts['test_row_count'],
+            'live_row_count': counts['live_row_count'],
+            'max_test_rows': MAX_TEST_ROWS,
+        }
 
     def register_ws(self, client_id, sock, ip_addr, role, user_agent):
         clean_role = role if role in ('scada', 'mobile', 'relay') else 'client'
@@ -698,12 +998,30 @@ class EdgeProtoRuntime(object):
 
     def tick_second(self):
         changed = False
+        sampled_test = False
+        now_ts = time.time()
         now_iso = utc_now_iso()
         usb_now = scan_usb_controllers()
         vitals_now = read_pi_vitals()
+        need_sample = False
+
         with self.lock:
             self.usb_devices = usb_now
             self.vitals = vitals_now
+            if len(usb_now) > 0 and self.test_generator_enabled:
+                self.test_generator_enabled = False
+                self.latest_metrics = {}
+                changed = True
+                self.db.log_event(GATEWAY_ID, 'TEST_GEN_AUTO_OFF', 'Physical USB controller detected — auto-stopped test generator')
+            elif self.test_generator_enabled:
+                if (now_ts - self.test_generator_started_at) >= TEST_GENERATOR_TTL_SEC:
+                    self.test_generator_enabled = False
+                    self.latest_metrics = {}
+                    changed = True
+                    self.db.log_event(GATEWAY_ID, 'TEST_GEN_TTL', 'Test reading generator auto-stopped after 30m limit')
+                elif (now_ts - self.last_test_sample_at) >= TEST_GENERATOR_INTERVAL_SEC:
+                    need_sample = True
+
             for key, st in list(self.actuators.items()):
                 if st.get('status') == 'ACTIVE':
                     rem = int(st.get('remaining_seconds') or 0)
@@ -720,9 +1038,25 @@ class EdgeProtoRuntime(object):
                             'updated_at': now_iso,
                         }
                         changed = True
-        self.broadcast_tick(reason='ACTUATOR_TICK' if changed else 'HEARTBEAT')
+
+        if need_sample:
+            sample = self._compute_next_test_metrics()
+            inserted = self.db.insert_telemetry_batch(sample, source='TEST_GENERATOR')
+            with self.lock:
+                if self.test_generator_enabled:
+                    self.last_test_sample_at = now_ts
+                    self.latest_metrics = sample
+                    self.pending_relay_readings.extend(inserted)
+                    if len(self.pending_relay_readings) > 120:
+                        self.pending_relay_readings = self.pending_relay_readings[-120:]
+                    sampled_test = True
+
+        reason = 'TEST_TELEMETRY_TICK' if sampled_test else ('ACTUATOR_TICK' if changed else 'HEARTBEAT')
+        self.broadcast_tick(reason=reason)
 
     def build_status_dict(self):
+        counts = self.db.get_reading_counts()
+        lic = self.db.get_license()
         with self.lock:
             usb_copy = list(self.usb_devices)
             vitals_copy = dict(self.vitals)
@@ -742,10 +1076,19 @@ class EdgeProtoRuntime(object):
             scan_at = self.last_usb_scan_at
             relay_url = self.cloud_relay_url
             relay_status = self.cloud_relay_status
+            test_on = self.test_generator_enabled
 
+        data_source = 'USB_SERIAL' if len(usb_copy) > 0 else ('TEST_GENERATOR' if test_on else 'STANDBY')
         return {
             'status': 'ONLINE',
-            'mode': 'HEADLESS_GATEWAY_STANDBY',
+            'mode': 'TEST_GENERATOR_ACTIVE' if test_on else ('USB_LIVE' if len(usb_copy) > 0 else 'HEADLESS_GATEWAY_STANDBY'),
+            'data_source': data_source,
+            'test_generator_enabled': test_on,
+            'test_row_count': counts['test_row_count'],
+            'live_row_count': counts['live_row_count'],
+            'max_test_rows': MAX_TEST_ROWS,
+            'max_live_rows': MAX_LIVE_ROWS,
+            'license': lic,
             'farm_id': FARM_ID,
             'zone_id': ZONE_ID,
             'gateway_id': vitals_copy['gateway_id'],
@@ -780,6 +1123,8 @@ class EdgeProtoRuntime(object):
         }
 
     def build_tick_dict(self, reason='HEARTBEAT'):
+        counts = self.db.get_reading_counts()
+        lic = self.db.get_license()
         with self.lock:
             act_copy = dict((k, dict(v)) for k, v in self.actuators.items())
             usb_copy = list(self.usb_devices)
@@ -793,7 +1138,10 @@ class EdgeProtoRuntime(object):
             last_ping = self.last_ping
             last_cmd = self.last_command
             scan_at = self.last_usb_scan_at
+            test_on = self.test_generator_enabled
+            metrics_copy = dict(self.latest_metrics)
 
+        data_source = 'USB_SERIAL' if len(usb_copy) > 0 else ('TEST_GENERATOR' if test_on else 'STANDBY')
         return {
             'type': 'TELEMETRY_TICK',
             'reason': reason,
@@ -811,7 +1159,13 @@ class EdgeProtoRuntime(object):
             'mem_free_mb': vitals_copy['mem_free_mb'],
             'uptime_seconds': vitals_copy['service_uptime_seconds'],
             'os_uptime_seconds': vitals_copy['os_uptime_seconds'],
-            'mode': 'HEADLESS_GATEWAY_STANDBY',
+            'mode': 'TEST_GENERATOR_ACTIVE' if test_on else ('USB_LIVE' if len(usb_copy) > 0 else 'HEADLESS_GATEWAY_STANDBY'),
+            'data_source': data_source,
+            'test_generator_enabled': test_on,
+            'test_row_count': counts['test_row_count'],
+            'live_row_count': counts['live_row_count'],
+            'max_test_rows': MAX_TEST_ROWS,
+            'license': lic,
             'hardware_attached': len(usb_copy) > 0,
             'usb_devices': usb_copy,
             'last_usb_scan_at': scan_at,
@@ -822,7 +1176,7 @@ class EdgeProtoRuntime(object):
             'last_ping': last_ping,
             'last_command': last_cmd,
             'timestamp': utc_now_iso(),
-            'metrics': {},
+            'metrics': metrics_copy,
             'actuators': act_copy,
             'active_alarms': self.db.get_active_alarms(),
             'setpoint': self.db.get_setpoint(),
@@ -992,7 +1346,17 @@ class ProtoRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == '/api/telemetry/live':
             tick = RUNTIME.build_tick_dict(reason='HTTP_SNAPSHOT')
-            tick['readings'] = []
+            metrics_map = tick.get('metrics') or {}
+            tick['readings'] = [
+                {
+                    'metric': k,
+                    'value': v,
+                    'unit': METRIC_UNITS.get(k, ''),
+                    'source': tick.get('data_source', 'STANDBY'),
+                    'recorded_at': tick['timestamp'],
+                }
+                for k, v in metrics_map.items()
+            ]
             tick['alarms'] = tick.pop('active_alarms')
             tick['recent_events'] = RUNTIME.db.get_recent_events(15)
             self._send_json(200, tick)
@@ -1000,14 +1364,42 @@ class ProtoRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == '/api/telemetry/history':
             qs = urllib.parse.parse_qs(parsed.query)
-            metric = qs.get('metric', ['vpd'])[0]
+            metric = qs.get('metric', ['ec'])[0]
+            try:
+                limit = int(qs.get('limit', ['60'])[0])
+            except Exception:
+                limit = 60
+            source = qs.get('source', [None])[0]
+            counts = RUNTIME.db.get_reading_counts()
+            if metric == 'all':
+                series = {}
+                for m_key in ('ec', 'ph', 'vpd', 'vwc', 'temp_air', 'co2'):
+                    series[m_key] = RUNTIME.db.get_history(m_key, limit=limit, source=source)
+                self._send_json(200, {
+                    'farm_id': FARM_ID,
+                    'zone_id': ZONE_ID,
+                    'metric': 'all',
+                    'series': series,
+                    'test_row_count': counts['test_row_count'],
+                    'live_row_count': counts['live_row_count'],
+                    'max_test_rows': MAX_TEST_ROWS,
+                })
+                return
+            rows = RUNTIME.db.get_history(metric, limit=limit, source=source)
             self._send_json(200, {
                 'farm_id': FARM_ID,
                 'zone_id': ZONE_ID,
                 'metric': metric,
                 'hardware_attached': len(scan_usb_controllers()) > 0,
-                'history': [],
+                'test_row_count': counts['test_row_count'],
+                'live_row_count': counts['live_row_count'],
+                'max_test_rows': MAX_TEST_ROWS,
+                'history': rows,
             })
+            return
+
+        if path == '/api/license':
+            self._send_json(200, RUNTIME.db.get_license() or {})
             return
 
         if path == '/api/alarms':
@@ -1154,6 +1546,65 @@ class ProtoRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {'success': True, 'alarm': alarm})
             return
 
+        if path == '/api/proto/test-telemetry':
+            body = self._read_json_body() or {}
+            enabled = body.get('enabled') if 'enabled' in body else None
+            clear_data = bool(body.get('clear_test_data', False))
+            res = RUNTIME.set_test_generator(
+                enabled=enabled,
+                clear_test_data=clear_data,
+                triggered_by=self.client_address[0],
+            )
+            status_code = 200 if res.get('ok') else 409
+            self._send_json(status_code, res)
+            return
+
+        if path == '/api/license':
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {'error': 'Invalid license payload'})
+                return
+            saved = RUNTIME.db.save_license(body)
+            RUNTIME.db.log_event(
+                self.client_address[0],
+                'LICENSE_UPDATE',
+                '{} ({} / max {} ctrl / ver {})'.format(
+                    saved['plan_tier'], saved['contract_status'], saved['max_controllers'], saved['approved_version']
+                ),
+            )
+            RUNTIME.broadcast_tick(reason='LICENSE_UPDATED')
+            self._send_json(200, {'success': True, 'license': saved})
+            return
+
+        if path == '/api/wifi/configure':
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {'error': 'Invalid Wi-Fi payload'})
+                return
+            ssid = str(body.get('ssid') or '').strip()
+            psk = str(body.get('password') or '').strip()
+            if not ssid:
+                self._send_json(400, {'error': 'Wi-Fi SSID is required'})
+                return
+            if os.path.isdir('/etc/wpa_supplicant') and os.name == 'posix':
+                try:
+                    net_id = subprocess.check_output(['sudo', '-n', 'wpa_cli', '-i', 'wlan0', 'add_network'], timeout=4).decode('utf-8', 'ignore').strip()
+                    subprocess.check_call(['sudo', '-n', 'wpa_cli', '-i', 'wlan0', 'set_network', net_id, 'ssid', '"{}"'.format(ssid)], timeout=4)
+                    if psk:
+                        subprocess.check_call(['sudo', '-n', 'wpa_cli', '-i', 'wlan0', 'set_network', net_id, 'psk', '"{}"'.format(psk)], timeout=4)
+                    else:
+                        subprocess.check_call(['sudo', '-n', 'wpa_cli', '-i', 'wlan0', 'set_network', net_id, 'key_mgmt', 'NONE'], timeout=4)
+                    subprocess.check_call(['sudo', '-n', 'wpa_cli', '-i', 'wlan0', 'enable_network', net_id], timeout=4)
+                    subprocess.check_call(['sudo', '-n', 'wpa_cli', '-i', 'wlan0', 'save_config'], timeout=4)
+                    RUNTIME.db.log_event(self.client_address[0], 'WIFI_CONFIG', 'Added farm Wi-Fi SSID {}'.format(ssid))
+                    self._send_json(200, {'success': True, 'ssid': ssid, 'message': 'Saved Wi-Fi "{}" and initiating association.'.format(ssid)})
+                except Exception as exc:
+                    self._send_json(500, {'error': 'Unable to configure wpa_supplicant: {}'.format(exc)})
+            else:
+                RUNTIME.db.log_event(self.client_address[0], 'WIFI_CONFIG_PREVIEW', 'Validated farm Wi-Fi SSID {} (local host mode)'.format(ssid))
+                self._send_json(200, {'success': True, 'ssid': ssid, 'simulated': True, 'message': 'Validated Wi-Fi "{}" (applied automatically when running on Raspberry Pi OS).'.format(ssid)})
+            return
+
         self._send_json(404, {'error': 'Unknown endpoint'})
 
 
@@ -1174,9 +1625,14 @@ def cloud_relay_loop(stop_event):
             relay_url = RUNTIME.cloud_relay_url
         if not relay_url:
             continue
+        batch = []
         try:
             tick = RUNTIME.build_tick_dict(reason='CLOUD_SYNC')
             tick['vitals'] = RUNTIME.vitals
+            with RUNTIME.lock:
+                batch = list(RUNTIME.pending_relay_readings)
+                RUNTIME.pending_relay_readings = []
+            tick['telemetry_readings'] = batch
             req = urllib.request.Request(
                 relay_url + '/api/relay/ingest',
                 data=json.dumps(tick).encode('utf-8'),
@@ -1204,7 +1660,20 @@ def cloud_relay_loop(stop_event):
                     source=str(reply['ping'].get('source') or 'cloud-relay'),
                     message=str(reply['ping'].get('message') or 'Cloud Relay Ping'),
                 )
+            if reply.get('test_telemetry'):
+                tt = reply['test_telemetry']
+                RUNTIME.set_test_generator(
+                    enabled=tt.get('enabled') if 'enabled' in tt else None,
+                    clear_test_data=bool(tt.get('clear_test_data', False)),
+                    triggered_by='cloud-relay',
+                )
+            if reply.get('license'):
+                RUNTIME.db.save_license(reply['license'])
+                RUNTIME.broadcast_tick(reason='CLOUD_LICENSE')
         except Exception:
+            if batch:
+                with RUNTIME.lock:
+                    RUNTIME.pending_relay_readings = (batch + RUNTIME.pending_relay_readings)[-120:]
             with RUNTIME.lock:
                 RUNTIME.cloud_relay_status = 'UNREACHABLE'
 

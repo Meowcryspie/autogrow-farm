@@ -26,14 +26,25 @@ import { ActuatorMatrix } from './ActuatorMatrix';
 import { AlarmsFeed } from './AlarmsFeed';
 import type { ZoneSetpoint, ActuatorState, AlarmEvent } from '@autogrow/shared';
 import { IntelliLinkQrModal } from './IntelliLinkQrModal';
-import type { DiscoveredGateway, GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
+import { SuperadminModal } from './SuperadminModal';
+import type {
+  DiscoveredGateway,
+  GatewayHardwareTelemetry,
+  GatewayLicenseInfo,
+  GatewayRouteMode,
+  TelemetryHistoryPoint,
+} from '../hooks/useFarmWebSocket';
+import type { AppSession } from '../types/auth';
 
 interface FarmOSControlCenterProps {
+  session?: AppSession | null;
+  onSignOut?: () => void;
   farms?: FarmLocationData[];
   onFarmsChange?: React.Dispatch<React.SetStateAction<FarmLocationData[]>>;
   activeFarmIndex?: number;
   onActiveFarmIndexChange?: (idx: number) => void;
   metrics: Record<string, number>;
+  telemetryHistory?: Record<string, TelemetryHistoryPoint[]>;
   actuators: Record<string, ActuatorState>;
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
@@ -53,6 +64,10 @@ interface FarmOSControlCenterProps {
   onScanUsbBus?: () => Promise<{ ok: boolean; message: string }>;
   onSendPing?: (message?: string) => Promise<boolean>;
   onEmitTestAlarm?: () => Promise<boolean>;
+  onToggleTestTelemetry?: (opts: { enabled?: boolean; clearTestData?: boolean }) => Promise<{ ok: boolean; testGeneratorEnabled?: boolean; testRowCount?: number; error?: string }>;
+  onScanWifi?: () => Promise<{ ok: boolean; networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>; error?: string }>;
+  onConfigureWifi?: (ssid: string, password: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onUpdateLicense?: (patch: Partial<GatewayLicenseInfo>) => Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }>;
   onToggleViewMode: (mode: 'mobile' | 'desktop') => void;
   onOpenSetpoints: () => void;
   onTriggerCommand: (actuatorId: string, durationSec: number) => Promise<boolean>;
@@ -61,11 +76,14 @@ interface FarmOSControlCenterProps {
 }
 
 export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
+  session = null,
+  onSignOut,
   farms: controlledFarms,
   onFarmsChange,
   activeFarmIndex: controlledFarmIndex,
   onActiveFarmIndexChange,
   metrics: _metrics,
+  telemetryHistory = {},
   actuators,
   active_alarms,
   setpoint,
@@ -85,12 +103,17 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   onScanUsbBus,
   onSendPing,
   onEmitTestAlarm,
+  onToggleTestTelemetry,
+  onScanWifi,
+  onConfigureWifi,
+  onUpdateLicense,
   onToggleViewMode,
   onOpenSetpoints,
   onTriggerCommand,
   onSaveSetpoint,
   onAcknowledgeAlarm
 }) => {
+  const isSuperAdmin = !session || session.role === 'superadmin';
   // Navigation tabs (Unified: Overview is combined with 3D map)
   const [navTab, setNavTab] = useState<'map' | 'controllers' | 'harvest' | 'analytics'>('map');
   const [selectedStruct, setSelectedStruct] = useState<TileStructure | null>(null);
@@ -135,6 +158,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   // IntelliLink Gateway Link Modal, QR Sticker Modal & Live Action Feedback
   const [isGatewayModalOpen, setIsGatewayModalOpen] = useState<boolean>(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
+  const [isSuperadminModalOpen, setIsSuperadminModalOpen] = useState<boolean>(false);
   const [draftLanUrl, setDraftLanUrl] = useState<string>(lanUrl || 'http://10.60.23.237:8080');
   const [draftCloudUrl, setDraftCloudUrl] = useState<string>(cloudUrl || '');
   const [draftGwId, setDraftGwId] = useState<string>(selectedGatewayId || '');
@@ -533,29 +557,31 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                   ? 'Demo Preview · No Pi Linked'
                   : `${gatewayTelemetry?.gatewayId || activeHttpBase || 'intellilink'} · CPU ${gatewayTelemetry?.cpuTempC ?? '--'}°C`}
               </div>
-              <button
-                onClick={openGatewayModal}
-                data-testid="configure-gateway-btn"
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  padding: '7px',
-                  marginBottom: '6px',
-                  backgroundColor: '#0F172A',
-                  border: '1px solid #334155',
-                  borderRadius: '6px',
-                  color: '#E2E8F0',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                <Cpu size={13} color="#34D399" />
-                <span>Gateway Link Settings</span>
-              </button>
+              {isSuperAdmin && (
+                <button
+                  onClick={openGatewayModal}
+                  data-testid="configure-gateway-btn"
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    padding: '7px',
+                    marginBottom: '6px',
+                    backgroundColor: '#0F172A',
+                    border: '1px solid #334155',
+                    borderRadius: '6px',
+                    color: '#E2E8F0',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Cpu size={13} color="#34D399" />
+                  <span>Gateway Link Settings</span>
+                </button>
+              )}
               <button
                 onClick={() => onToggleViewMode('mobile')}
                 style={{
@@ -718,6 +744,46 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
               }} />
             </div>
 
+            {/* Role Badge + User Account + Sign Out */}
+            {session && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span
+                  data-testid="scada-role-badge"
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: '6px',
+                    fontSize: '10.5px',
+                    fontWeight: 800,
+                    fontFamily: 'monospace',
+                    backgroundColor: isSuperAdmin ? '#064E3B' : '#F1F5F9',
+                    color: isSuperAdmin ? '#34D399' : '#334155',
+                    border: isSuperAdmin ? '1px solid #10B981' : '1px solid #CBD5E1',
+                  }}
+                >
+                  {isSuperAdmin ? 'SUPERADMIN' : 'CUSTOMER'}
+                </span>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    data-testid="scada-signout-btn"
+                    onClick={onSignOut}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #CBD5E1',
+                      backgroundColor: '#FFFFFF',
+                      color: '#334155',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Sign Out
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* User Profile Avatar */}
             <div
               style={{
@@ -733,9 +799,9 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                 color: '#475569',
                 cursor: 'pointer'
               }}
-              title="User Account (AG)"
+              title={session ? `${session.fullName} (${session.email})` : 'User Account (AG)'}
             >
-              AG
+              {isSuperAdmin ? 'SA' : 'CU'}
             </div>
           </div>
         </header>
@@ -1007,7 +1073,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                         : 'DEMO PREVIEW (NO GATEWAY LINKED)'}
                 </span>
 
-                {routeMode !== 'DEMO' && gatewayTelemetry && (
+                {isSuperAdmin && routeMode !== 'DEMO' && gatewayTelemetry && (
                   <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#CBD5E1' }}>
                     {gatewayTelemetry.gatewayId}
                     {gatewayTelemetry.wifiSsid ? ` · Wi-Fi ${gatewayTelemetry.wifiSsid}${gatewayTelemetry.wifiRssiDbm != null ? ` (${gatewayTelemetry.wifiRssiDbm} dBm)` : ''}` : ''}
@@ -1015,9 +1081,14 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                     {` · CPU ${gatewayTelemetry.cpuTempC ?? '--'}°C · Up ${formatUptime(gatewayTelemetry.osUptimeSeconds)} · RAM ${gatewayTelemetry.memFreeMb ?? '--'} MB`}
                   </span>
                 )}
+              {!isSuperAdmin && gatewayTelemetry?.license && (
+                <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#CBD5E1' }}>
+                  Plan: {gatewayTelemetry.license.plan_tier} ({gatewayTelemetry.license.contract_status}) · Verified v{gatewayTelemetry.license.approved_version}
+                </span>
+              )}
               </div>
 
-              {discoveredGateways && discoveredGateways.length > 0 && (
+              {isSuperAdmin && discoveredGateways && discoveredGateways.length > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: '10px', fontFamily: 'monospace', color: '#64748B', fontWeight: 700 }}>
                     FLEET GATEWAYS:
@@ -1098,7 +1169,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              {routeMode !== 'DEMO' && (
+              {isSuperAdmin && routeMode !== 'DEMO' && (
                 <>
                   <button
                     type="button"
@@ -1126,23 +1197,77 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                data-testid="scada-open-qr-sticker-btn"
-                onClick={() => setIsQrModalOpen(true)}
-                style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#F8FAFC', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-              >
-                QR Sticker
-              </button>
-              <button
-                type="button"
-                onClick={openGatewayModal}
-                style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#15803D', border: '1px solid #10B981', color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
-              >
-                {routeMode === 'DEMO' ? 'Connect to Pi' : 'Gateway Link'}
-              </button>
+              {isSuperAdmin && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="scada-open-superadmin-btn"
+                    onClick={() => setIsSuperadminModalOpen(true)}
+                    style={{ padding: '6px 11px', borderRadius: '6px', backgroundColor: '#064E3B', border: '1px solid #10B981', color: '#D1FAE5', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    Superadmin Tools
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="scada-open-qr-sticker-btn"
+                    onClick={() => setIsQrModalOpen(true)}
+                    style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#1E293B', border: '1px solid #334155', color: '#F8FAFC', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    QR Sticker
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openGatewayModal}
+                    style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: '#15803D', border: '1px solid #10B981', color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    {routeMode === 'DEMO' ? 'Connect to Pi' : 'Gateway Link'}
+                  </button>
+                </>
+              )}
             </div>
           </section>
+
+          {gatewayTelemetry?.testGeneratorEnabled && (
+            <div
+              data-testid="scada-test-telemetry-banner"
+              style={{
+                backgroundColor: '#FFFBEB',
+                border: '1px solid #F59E0B',
+                borderRadius: '8px',
+                padding: '9px 14px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '10px',
+                flexWrap: 'wrap',
+                fontSize: '12px',
+                fontWeight: 700,
+                color: '#92400E',
+              }}
+            >
+              <span>
+                TEST DATA GENERATOR ACTIVE · Live EC/pH/VPD stored in SQLite FIFO ({gatewayTelemetry.testRowCount ?? 0}/{gatewayTelemetry.maxTestRows ?? 2000} rows) · Not Physical Sensors
+              </span>
+              {isSuperAdmin && onToggleTestTelemetry && (
+                <button
+                  type="button"
+                  onClick={() => void onToggleTestTelemetry({ enabled: false })}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid #D97706',
+                    backgroundColor: '#FFFFFF',
+                    color: '#92400E',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Stop Test Stream
+                </button>
+              )}
+            </div>
+          )}
 
           {navTab === 'map' && (
             <>
@@ -1229,26 +1354,95 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                   {currentFarm.structures.flatMap((struct) =>
                     ensureControllers(struct).map((c, idx) => {
                       const isAttn = c.status === 'ATTENTION';
-                      const noUsb = routeMode !== 'DEMO' && gatewayTelemetry && !gatewayTelemetry.controllerAttached;
+                      const noUsb =
+                        routeMode !== 'DEMO' &&
+                        gatewayTelemetry &&
+                        !gatewayTelemetry.controllerAttached &&
+                        !gatewayTelemetry.testGeneratorEnabled;
+                      const displayEc =
+                        gatewayTelemetry?.testGeneratorEnabled && typeof _metrics.ec === 'number'
+                          ? _metrics.ec
+                          : struct.metrics.ec;
                       return (
                         <div key={`${struct.id}-${c.id || c.serial}-${idx}`} style={{ padding: '16px', borderRadius: '8px', border: `1px solid ${isAttn ? '#FCD34D' : '#E2E8F0'}`, backgroundColor: isAttn ? '#FFFBEB' : '#F8FAFC' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                             <span style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{c.model}</span>
                             <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: noUsb ? '#B45309' : isAttn ? '#B45309' : '#10B981' }}>
-                              {noUsb ? 'USB STANDBY' : isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
+                              {noUsb ? 'USB STANDBY' : gatewayTelemetry?.testGeneratorEnabled ? 'TEST STREAM' : isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
                             </span>
                           </div>
                           <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>Facility: <strong>{struct.name}</strong> ({struct.zone})</div>
                           <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B' }}>Serial: {c.serial} · IP: {c.ipAddress} · Bridge: {c.wifiSSID}</div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #E2E8F0', fontSize: '11px' }}>
                             <span>Signal: <strong>{c.rssi} dBm</strong> · {noUsb ? '0 USB' : `${c.sensors?.length || 4} Probes`}</span>
-                            <span>Live EC: <strong style={{ color: noUsb ? '#B45309' : '#10B981' }}>{noUsb ? '-- mS' : `${struct.metrics.ec.toFixed(2)} mS`}</strong></span>
+                            <span>Live EC: <strong style={{ color: noUsb ? '#B45309' : '#10B981' }}>{noUsb ? '-- mS' : `${displayEc.toFixed(2)} mS`}</strong></span>
                           </div>
                         </div>
                       );
                     })
                   )}
                 </div>
+
+                {routeMode !== 'DEMO' && (
+                  <div
+                    data-testid="scada-sqlite-history-card"
+                    style={{
+                      marginTop: '18px',
+                      padding: '16px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      backgroundColor: '#F8FAFC',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>
+                          Pi SQLite Ring Buffer History (Live Stored Samples)
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace' }}>
+                          Test rows stored: {gatewayTelemetry?.testRowCount ?? 0} / {gatewayTelemetry?.maxTestRows ?? 2000} · Hardware rows: {gatewayTelemetry?.liveRowCount ?? 0}
+                        </div>
+                      </div>
+                      {isSuperAdmin && onToggleTestTelemetry && (
+                        <button
+                          type="button"
+                          onClick={() => void onToggleTestTelemetry({ enabled: !gatewayTelemetry?.testGeneratorEnabled })}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '7px',
+                            border: 'none',
+                            backgroundColor: gatewayTelemetry?.testGeneratorEnabled ? '#B45309' : '#15803D',
+                            color: '#FFFFFF',
+                            fontSize: '11.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {gatewayTelemetry?.testGeneratorEnabled ? 'Turn Test Readings OFF' : 'Turn Test Readings ON'}
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                      {(['ec', 'ph', 'vpd', 'vwc'] as const).map((mk) => {
+                        const pts = telemetryHistory[mk] || [];
+                        const latest = pts.length > 0 ? pts[pts.length - 1] : null;
+                        return (
+                          <div key={mk} style={{ padding: '10px', borderRadius: '8px', backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+                            <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#64748B', fontFamily: 'monospace' }}>
+                              {mk.toUpperCase()} ({pts.length} pts)
+                            </div>
+                            <div style={{ fontSize: '18px', fontWeight: 900, color: '#0F172A', marginTop: '2px' }}>
+                              {latest ? latest.value.toFixed(mk === 'vwc' ? 1 : 2) : '--'}
+                            </div>
+                            <div style={{ fontSize: '10px', color: '#64748B', fontFamily: 'monospace', marginTop: '2px' }}>
+                              {latest ? `${latest.source} @ ${latest.recorded_at.slice(11, 19)}` : 'No stored rows yet'}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <ActuatorMatrix actuators={actuators} onTriggerCommand={onTriggerCommand} />
@@ -1736,6 +1930,27 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
         initialCloudUrl={cloudUrl}
         initialWifiSsid={gatewayTelemetry?.wifiSsid}
       />
+
+      {isSuperAdmin && (
+        <SuperadminModal
+          isOpen={isSuperadminModalOpen}
+          onClose={() => setIsSuperadminModalOpen(false)}
+          gatewayTelemetry={gatewayTelemetry}
+          routeMode={routeMode}
+          onToggleTestTelemetry={
+            onToggleTestTelemetry || (async () => ({ ok: false, error: 'Not wired.' }))
+          }
+          onScanWifi={
+            onScanWifi || (async () => ({ ok: false, networks: [], error: 'Not wired.' }))
+          }
+          onConfigureWifi={
+            onConfigureWifi || (async () => ({ ok: false, error: 'Not wired.' }))
+          }
+          onUpdateLicense={
+            onUpdateLicense || (async () => ({ ok: false, error: 'Not wired.' }))
+          }
+        />
+      )}
     </div>
   );
 };

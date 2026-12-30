@@ -32,7 +32,13 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import type { ActuatorState, AlarmEvent, ZoneSetpoint } from '@autogrow/shared';
-import type { GatewayHardwareTelemetry, GatewayRouteMode } from '../hooks/useFarmWebSocket';
+import type {
+  GatewayHardwareTelemetry,
+  GatewayLicenseInfo,
+  GatewayRouteMode,
+  TelemetryHistoryPoint,
+} from '../hooks/useFarmWebSocket';
+import type { AppRole } from '../types/auth';
 import { EcGauge } from './graphics/EcGauge';
 import {
   AttachedController,
@@ -308,6 +314,7 @@ interface PhoneAppViewProps {
   activeFarmIndex?: number;
   onActiveFarmIndexChange?: (idx: number) => void;
   metrics: Record<string, number>;
+  telemetryHistory?: Record<string, TelemetryHistoryPoint[]>;
   actuators: Record<string, ActuatorState>;
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
@@ -315,8 +322,15 @@ interface PhoneAppViewProps {
   routeMode?: GatewayRouteMode;
   activeHttpBase?: string;
   gatewayTelemetry?: GatewayHardwareTelemetry | null;
+  userRole?: AppRole;
+  sessionEmail?: string;
+  onSignOut?: () => void;
   onScanGateway?: () => Promise<{ ok: boolean; message: string }>;
   onPingGateway?: () => Promise<boolean>;
+  onToggleTestTelemetry?: (opts: { enabled?: boolean; clearTestData?: boolean }) => Promise<{ ok: boolean; testGeneratorEnabled?: boolean; testRowCount?: number; error?: string }>;
+  onScanWifi?: () => Promise<{ ok: boolean; networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>; error?: string }>;
+  onConfigureWifi?: (ssid: string, password: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onUpdateLicense?: (patch: Partial<GatewayLicenseInfo>) => Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }>;
   onTriggerCommand: (actuatorId: string, durationSec: number) => Promise<boolean>;
   onAcknowledgeAlarm: (alarmId: string) => Promise<void>;
   isStandaloneMobile?: boolean;
@@ -348,6 +362,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   activeFarmIndex,
   onActiveFarmIndexChange,
   metrics,
+  telemetryHistory = {},
   actuators,
   active_alarms,
   setpoint,
@@ -355,8 +370,15 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   routeMode = 'DEMO',
   activeHttpBase = '',
   gatewayTelemetry = null,
+  userRole = 'superadmin',
+  sessionEmail,
+  onSignOut,
   onScanGateway,
   onPingGateway,
+  onToggleTestTelemetry,
+  onScanWifi,
+  onConfigureWifi,
+  onUpdateLicense,
   onTriggerCommand,
   onAcknowledgeAlarm,
   isStandaloneMobile = false,
@@ -690,11 +712,18 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     };
   }, []);
 
+  const isSuperAdmin = userRole === 'superadmin';
+  const [phoneTestMsg, setPhoneTestMsg] = useState<string | null>(null);
+  const [phoneWifiSsid, setPhoneWifiSsid] = useState('');
+  const [phoneWifiPass, setPhoneWifiPass] = useState('');
+  const [phoneWifiNets, setPhoneWifiNets] = useState<Array<{ ssid: string; signal_dbm?: number | null }>>([]);
+
   const isWaitingForUsb =
     connectionStatus === 'CONNECTED' &&
     routeMode !== 'DEMO' &&
     gatewayTelemetry !== null &&
-    !gatewayTelemetry.controllerAttached;
+    !gatewayTelemetry.controllerAttached &&
+    !gatewayTelemetry.testGeneratorEnabled;
 
   const rawEC =
     isWaitingForUsb
@@ -1075,6 +1104,11 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                     : ['12m', '8m', '4m', 'Now'];
           return (
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {gatewayTelemetry?.testGeneratorEnabled && (
+                <div style={{ backgroundColor: '#FFFBEB', border: '1px solid #F59E0B', borderRadius: '8px', padding: '7px 10px', fontSize: '10.5px', fontWeight: 800, color: '#92400E' }}>
+                  TEST READINGS ACTIVE ({gatewayTelemetry.testRowCount ?? 0} SQLite rows)
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                 <div style={{ minWidth: 0, flex: '1 1 150px' }}>
                   <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#15803D', letterSpacing: '0.03em' }}>TRENDS & LINK HEALTH</div>
@@ -1086,19 +1120,24 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
 
               {[
-                { title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
-                { title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', vals: trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
-                { title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', vals: trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
-              ].map((ch) => (
+                { key: 'ec', title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
+                { key: 'ph', title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', vals: trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
+                { key: 'vpd', title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', vals: trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
+              ].map((ch) => {
+                const livePts = telemetryHistory[ch.key] || [];
+                const chartVals = livePts.length >= 2 ? livePts.slice(-14).map((p) => p.value) : ch.vals;
+                const chartLabels = livePts.length >= 2 ? [livePts[0].recorded_at.slice(11, 16), `${livePts.length} SQLite pts`, livePts[livePts.length - 1].recorded_at.slice(11, 16)] : trendLabels;
+                return (
                 <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px', overflow: 'hidden' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                     <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{ch.title}</span>
                     <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
                   </div>
                   <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '2px' }}>{ch.band}</div>
-                  <WebTrendChart values={ch.vals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={trendLabels} />
+                  <WebTrendChart values={chartVals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={chartLabels} />
                 </div>
-              ))}
+                );
+              })}
 
               <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -2083,23 +2122,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                               <span style={{ color: '#CBD5E1', fontWeight: 600 }}>Raspberry Pi 4B · USB/Modbus Bridge</span>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const nowTs = new Date().toTimeString().slice(0, 8);
-                              setBusScannedAt((prev) => ({ ...prev, [gw.id]: nowTs }));
-                              setBusFoldersOpen((prev) => ({ ...prev, [gw.id]: true }));
-                              if (onScanGateway && routeMode !== 'DEMO') {
-                                const res = await onScanGateway();
-                                setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: nowTs, level: res.ok ? 'OK' : 'WARN', msg: res.message }, ...prev]);
-                              } else {
-                                setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: nowTs, level: 'OK', msg: `USB / RS-485 bus scan completed on ${gw.id}` }, ...prev]);
-                              }
-                            }}
-                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '7px 10px', borderRadius: '7px', border: 'none', backgroundColor: '#15803D', fontSize: '11px', fontWeight: 800, color: '#FFFFFF', cursor: 'pointer' }}
-                          >
-                            <RefreshCw size={11} /> Scan USB Bus
-                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nowTs = new Date().toTimeString().slice(0, 8);
+                                setBusScannedAt((prev) => ({ ...prev, [gw.id]: nowTs }));
+                                setBusFoldersOpen((prev) => ({ ...prev, [gw.id]: true }));
+                                if (onScanGateway && routeMode !== 'DEMO') {
+                                  const res = await onScanGateway();
+                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: nowTs, level: res.ok ? 'OK' : 'WARN', msg: res.message }, ...prev]);
+                                } else {
+                                  setGatewayLogs((prev) => [{ id: `gl-${Date.now()}`, pi: gw.id, ts: nowTs, level: 'OK', msg: `USB / RS-485 bus scan completed on ${gw.id}` }, ...prev]);
+                                }
+                              }}
+                              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '7px 10px', borderRadius: '7px', border: 'none', backgroundColor: '#15803D', fontSize: '11px', fontWeight: 800, color: '#FFFFFF', cursor: 'pointer' }}
+                            >
+                              <RefreshCw size={11} /> Scan USB Bus
+                            </button>
+                          )}
                         </div>
 
                         <div style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #CBD5E1', padding: '9px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
@@ -2870,36 +2911,136 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               )}
             </div>
 
-            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowTechLink((v) => !v)}>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <ShieldCheck size={14} /> IntelliLink Pi Connection
+            <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '12px', fontWeight: 800, color: '#111827' }}>
+                  Account Role: {userRole.toUpperCase()}
                 </span>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showTechLink ? 'Hide' : 'Show'}</span>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    style={{ padding: '4px 9px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', fontSize: '11px', fontWeight: 700, color: '#334155', cursor: 'pointer' }}
+                  >
+                    Sign Out
+                  </button>
+                )}
               </div>
-              {showTechLink && (
-                <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <div>
-                    Route: <strong>{routeMode}</strong> · Status: <strong>{connectionStatus}</strong>
-                    {activeHttpBase ? ` · ${activeHttpBase}` : ''}
-                  </div>
-                  {gatewayTelemetry && (
-                    <div style={{ fontFamily: 'monospace', fontSize: '10.5px', color: '#0F172A' }}>
-                      {gatewayTelemetry.gatewayId} · CPU {gatewayTelemetry.cpuTempC ?? '--'}°C · SCADA ({gatewayTelemetry.scadaClients}) · Mobile ({gatewayTelemetry.mobileClients})
-                    </div>
-                  )}
-                  {onPingGateway && routeMode !== 'DEMO' && (
-                    <button
-                      type="button"
-                      onClick={() => onPingGateway()}
-                      style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid #15803D', backgroundColor: '#F0FDF4', color: '#15803D', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Ping Pi Gateway Now
-                    </button>
-                  )}
-                </div>
-              )}
+              {sessionEmail && <div style={{ fontSize: '11px', color: '#64748B', fontFamily: 'monospace' }}>{sessionEmail}</div>}
+              <div style={{ fontSize: '11px', color: '#334155' }}>
+                Plan: <strong>{gatewayTelemetry?.license?.plan_tier || 'Commercial Pro'}</strong> ({gatewayTelemetry?.license?.contract_status || 'ACTIVE'}) · Software v{gatewayTelemetry?.license?.approved_version || '1.0.0'}
+              </div>
             </div>
+
+            {isSuperAdmin && (
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowTechLink((v) => !v)}>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#374151', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <ShieldCheck size={14} /> Superadmin · IntelliLink & Test Tools
+                  </span>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#15803D' }}>{showTechLink ? 'Hide' : 'Show'}</span>
+                </div>
+                {showTechLink && (
+                  <div style={{ marginTop: '8px', fontSize: '11px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div>
+                      Route: <strong>{routeMode}</strong> · Status: <strong>{connectionStatus}</strong>
+                      {activeHttpBase ? ` · ${activeHttpBase}` : ''}
+                    </div>
+                    {gatewayTelemetry && (
+                      <div style={{ fontFamily: 'monospace', fontSize: '10.5px', color: '#0F172A' }}>
+                        {gatewayTelemetry.gatewayId} · CPU {gatewayTelemetry.cpuTempC ?? '--'}°C · SCADA ({gatewayTelemetry.scadaClients}) · Mobile ({gatewayTelemetry.mobileClients})
+                      </div>
+                    )}
+                    {onToggleTestTelemetry && routeMode !== 'DEMO' && (
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextOn = !gatewayTelemetry?.testGeneratorEnabled;
+                            const res = await onToggleTestTelemetry({ enabled: nextOn });
+                            setPhoneTestMsg(res.ok ? `Test Readings ${nextOn ? 'ON' : 'OFF'} (${res.testRowCount ?? 0} rows)` : (res.error || 'Failed'));
+                          }}
+                          style={{ flex: 1, padding: '6px 8px', borderRadius: '7px', border: 'none', backgroundColor: gatewayTelemetry?.testGeneratorEnabled ? '#B45309' : '#15803D', color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                        >
+                          {gatewayTelemetry?.testGeneratorEnabled ? 'Test Readings: OFF' : 'Test Readings: ON'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await onToggleTestTelemetry({ clearTestData: true });
+                            setPhoneTestMsg(res.ok ? 'Cleared test SQLite rows.' : (res.error || 'Failed'));
+                          }}
+                          style={{ padding: '6px 9px', borderRadius: '7px', border: '1px solid #FCA5A5', backgroundColor: '#FEF2F2', color: '#DC2626', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                    {onPingGateway && routeMode !== 'DEMO' && (
+                      <button
+                        type="button"
+                        onClick={() => onPingGateway()}
+                        style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid #15803D', backgroundColor: '#F0FDF4', color: '#15803D', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Ping Pi Gateway Now
+                      </button>
+                    )}
+                    {onScanWifi && onConfigureWifi && routeMode === 'DIRECT_LAN' && (
+                      <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 800, fontSize: '10.5px' }}>On-Site Pi Wi-Fi Setup</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await onScanWifi();
+                              if (r.ok) setPhoneWifiNets(r.networks);
+                              setPhoneTestMsg(r.ok ? `Found ${r.networks.length} Wi-Fi network(s)` : (r.error || 'Scan error'));
+                            }}
+                            style={{ fontSize: '10px', padding: '3px 7px', borderRadius: '5px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', cursor: 'pointer' }}
+                          >
+                            Scan Wi-Fi
+                          </button>
+                        </div>
+                        {phoneWifiNets.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                            {phoneWifiNets.map((n) => (
+                              <button key={n.ssid} type="button" onClick={() => setPhoneWifiSsid(n.ssid)} style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '4px', border: '1px solid #CBD5E1', backgroundColor: phoneWifiSsid === n.ssid ? '#DCFCE7' : '#FFFFFF', cursor: 'pointer' }}>
+                                {n.ssid}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <input type="text" value={phoneWifiSsid} onChange={(e) => setPhoneWifiSsid(e.target.value)} placeholder="2.4 GHz Wi-Fi SSID" style={{ padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11px' }} />
+                        <input type="password" value={phoneWifiPass} onChange={(e) => setPhoneWifiPass(e.target.value)} placeholder="Wi-Fi Password" style={{ padding: '6px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '11px' }} />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await onConfigureWifi(phoneWifiSsid, phoneWifiPass);
+                            setPhoneTestMsg(r.ok ? (r.message || 'Saved Wi-Fi') : (r.error || 'Failed'));
+                          }}
+                          style={{ padding: '6px', borderRadius: '6px', border: 'none', backgroundColor: '#0F172A', color: '#FFFFFF', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Save Pi Wi-Fi
+                        </button>
+                      </div>
+                    )}
+                    {onUpdateLicense && routeMode !== 'DEMO' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const r = await onUpdateLicense({ contract_status: 'UPGRADE_READY', approved_version: '1.1.0' });
+                          setPhoneTestMsg(r.ok ? 'Approved v1.1.0 upgrade on gateway.' : (r.error || 'Failed'));
+                        }}
+                        style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid #0284C7', backgroundColor: '#F0F9FF', color: '#0369A1', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Approve Software Upgrade (v1.1.0)
+                      </button>
+                    )}
+                    {phoneTestMsg && <div style={{ color: '#15803D', fontWeight: 700 }}>{phoneTestMsg}</div>}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2987,17 +3128,19 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </button>
             </div>
             <div style={{ fontSize: '11px', color: '#6B7280' }}>{selectedFarm.name} › {selectedFacility.name}</div>
-            <button
-              type="button"
-              onClick={() => {
-                setShowDeviceLinkSheet(false);
-                setGwPairError(null);
-                setShowPairGwModal(true);
-              }}
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '10px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
-            >
-              <Wifi size={14} /> Pair New IntelliLink (QR / IP)
-            </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeviceLinkSheet(false);
+                  setGwPairError(null);
+                  setShowPairGwModal(true);
+                }}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '10px', borderRadius: '10px', backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+              >
+                <Wifi size={14} /> Pair New IntelliLink (QR / IP)
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
