@@ -154,18 +154,9 @@ function normalizeCropKey(rawName: unknown): string {
   const txt = String(rawName || '')
     .trim()
     .toLowerCase()
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/[^a-z0-9\s]+/g, ' ');
-  return txt
-    .split(/\s+/)
-    .filter((w) => w && !['f1', 'hydroponic', 'greenhouse'].includes(w))
-    .map((w) => {
-      if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
-      if (w.length > 4 && w.endsWith('oes')) return w.slice(0, -2);
-      if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
-      return w;
-    })
-    .join('-');
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return txt.split(/\s+/).filter(Boolean).join('-');
 }
 
 function daysAgoDate(days: number): string {

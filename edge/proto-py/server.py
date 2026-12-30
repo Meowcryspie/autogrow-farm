@@ -88,20 +88,8 @@ def normalize_crop_key(raw_name):
     txt = str(raw_name or '').strip().lower()
     if not txt:
         return ''
-    txt = re.sub(r'\([^)]*\)', ' ', txt)
-    txt = re.sub(r'[^a-z0-9\s]+', ' ', txt)
-    tokens = []
-    for tok in txt.split():
-        if tok in ('f1', 'hydroponic', 'greenhouse'):
-            continue
-        if len(tok) > 4 and tok.endswith('ies'):
-            tok = tok[:-3] + 'y'
-        elif len(tok) > 4 and tok.endswith('oes'):
-            tok = tok[:-2]
-        elif len(tok) > 3 and tok.endswith('s') and not tok.endswith('ss'):
-            tok = tok[:-1]
-        tokens.append(tok)
-    return '-'.join(tokens)
+    txt = re.sub(r'[^a-z0-9]+', ' ', txt).strip()
+    return '-'.join(txt.split())
 
 
 def compute_days_between(start_iso, end_iso=None):
@@ -1211,8 +1199,7 @@ class ProtoDatabase(object):
                     "SELECT * FROM crop_cycles WHERE farm_id = ? AND controller_serial = ? AND crop_key = ? AND status = 'ACTIVE' ORDER BY updated_at DESC LIMIT 1",
                     (farm_id, ctrl_serial, crop_key),
                 ).fetchone()
-            if cycle_row and cycle_row['crop_key']:
-                crop_key = cycle_row['crop_key']
+            if cycle_row and cycle_row['crop_key'] == crop_key:
                 crop_name = cycle_row['crop_name']
             started_at = (cycle_row['started_at'] if cycle_row else str(payload.get('started_at') or ''))[:10]
             if not started_at:
