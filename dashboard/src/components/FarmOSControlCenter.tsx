@@ -32,6 +32,9 @@ import type {
   GatewayHardwareTelemetry,
   GatewayLicenseInfo,
   GatewayRouteMode,
+  ScadaBestRecipeInfo,
+  ScadaCropCycle,
+  ScadaYieldBatch,
   TelemetryHistoryPoint,
 } from '../hooks/useFarmWebSocket';
 import type { AppSession } from '../types/auth';
@@ -45,6 +48,9 @@ interface FarmOSControlCenterProps {
   onActiveFarmIndexChange?: (idx: number) => void;
   metrics: Record<string, number>;
   telemetryHistory?: Record<string, TelemetryHistoryPoint[]>;
+  cropCycles?: ScadaCropCycle[];
+  yieldBatches?: ScadaYieldBatch[];
+  bestYieldByCrop?: Record<string, ScadaBestRecipeInfo>;
   actuators: Record<string, ActuatorState>;
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
@@ -65,6 +71,8 @@ interface FarmOSControlCenterProps {
   onSendPing?: (message?: string) => Promise<boolean>;
   onEmitTestAlarm?: () => Promise<boolean>;
   onToggleTestTelemetry?: (opts: { enabled?: boolean; clearTestData?: boolean }) => Promise<{ ok: boolean; testGeneratorEnabled?: boolean; testRowCount?: number; error?: string }>;
+  onRecordYieldBatch?: (payload: Record<string, unknown>) => Promise<{ ok: boolean; batch?: ScadaYieldBatch; error?: string }>;
+  onApplyWinningYieldRecipe?: (batch: ScadaYieldBatch) => Promise<boolean>;
   onScanWifi?: () => Promise<{ ok: boolean; networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>; error?: string }>;
   onConfigureWifi?: (ssid: string, password: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   onUpdateLicense?: (patch: Partial<GatewayLicenseInfo>) => Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }>;
@@ -84,6 +92,9 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   onActiveFarmIndexChange,
   metrics: _metrics,
   telemetryHistory = {},
+  cropCycles = [],
+  yieldBatches = [],
+  bestYieldByCrop = {},
   actuators,
   active_alarms,
   setpoint,
@@ -104,6 +115,8 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
   onSendPing,
   onEmitTestAlarm,
   onToggleTestTelemetry,
+  onRecordYieldBatch,
+  onApplyWinningYieldRecipe,
   onScanWifi,
   onConfigureWifi,
   onUpdateLicense,
@@ -1451,7 +1464,14 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
           )}
 
           {navTab === 'harvest' && (
-            <FarmOutputAnalytics />
+            <FarmOutputAnalytics
+              liveCycles={cropCycles}
+              liveBatches={yieldBatches}
+              bestByCrop={bestYieldByCrop}
+              isConnectedGateway={routeMode !== 'DEMO' && Boolean(activeHttpBase)}
+              onRecordBatch={onRecordYieldBatch}
+              onApplyWinningRecipe={onApplyWinningYieldRecipe}
+            />
           )}
 
           {navTab === 'analytics' && (

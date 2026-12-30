@@ -18,7 +18,9 @@ import json
 import math
 import os
 import random
+import re
 import signal
+import datetime
 import socket
 import socketserver
 import sqlite3
@@ -71,6 +73,46 @@ START_TIME = time.time()
 
 def utc_now_iso():
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
+def utc_today_date():
+    return time.strftime('%Y-%m-%d', time.gmtime())
+
+
+def days_offset_iso(days_ago):
+    dt = datetime.datetime.utcnow() - datetime.timedelta(days=int(days_ago))
+    return dt.strftime('%Y-%m-%d')
+
+
+def normalize_crop_key(raw_name):
+    txt = str(raw_name or '').strip().lower()
+    if not txt:
+        return ''
+    txt = re.sub(r'\([^)]*\)', ' ', txt)
+    txt = re.sub(r'[^a-z0-9\s]+', ' ', txt)
+    tokens = []
+    for tok in txt.split():
+        if tok in ('f1', 'hydroponic', 'greenhouse'):
+            continue
+        if len(tok) > 4 and tok.endswith('ies'):
+            tok = tok[:-3] + 'y'
+        elif len(tok) > 4 and tok.endswith('oes'):
+            tok = tok[:-2]
+        elif len(tok) > 3 and tok.endswith('s') and not tok.endswith('ss'):
+            tok = tok[:-1]
+        tokens.append(tok)
+    return '-'.join(tokens)
+
+
+def compute_days_between(start_iso, end_iso=None):
+    try:
+        s_part = str(start_iso or '')[:10]
+        e_part = str(end_iso or utc_today_date())[:10]
+        s_dt = datetime.datetime.strptime(s_part, '%Y-%m-%d')
+        e_dt = datetime.datetime.strptime(e_part, '%Y-%m-%d')
+        return max(1, (e_dt - s_dt).days + 1)
+    except Exception:
+        return 1
 
 
 def parse_iso_epoch(raw_iso):
@@ -343,9 +385,176 @@ class ProtoDatabase(object):
           approved_version TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS crop_cycles (
+          cycle_id TEXT PRIMARY KEY,
+          farm_id TEXT NOT NULL,
+          facility_id TEXT NOT NULL,
+          facility_name TEXT NOT NULL,
+          controller_serial TEXT NOT NULL,
+          climate_serial TEXT NOT NULL DEFAULT '',
+          shared_with TEXT NOT NULL DEFAULT '',
+          crop_key TEXT NOT NULL,
+          crop_name TEXT NOT NULL,
+          area_sqm REAL NOT NULL DEFAULT 100.0,
+          target_ec REAL NOT NULL DEFAULT 2.0,
+          target_ph REAL NOT NULL DEFAULT 5.8,
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          status TEXT NOT NULL DEFAULT 'ACTIVE',
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS daily_controller_summary (
+          summary_date TEXT NOT NULL,
+          controller_serial TEXT NOT NULL,
+          farm_id TEXT NOT NULL,
+          zone_id TEXT NOT NULL,
+          source TEXT NOT NULL,
+          sample_count INTEGER NOT NULL DEFAULT 0,
+          ec_sum REAL NOT NULL DEFAULT 0,
+          ph_sum REAL NOT NULL DEFAULT 0,
+          vpd_sum REAL NOT NULL DEFAULT 0,
+          vwc_sum REAL NOT NULL DEFAULT 0,
+          temp_air_sum REAL NOT NULL DEFAULT 0,
+          in_target_count INTEGER NOT NULL DEFAULT 0,
+          dose_a_count INTEGER NOT NULL DEFAULT 0,
+          dose_b_count INTEGER NOT NULL DEFAULT 0,
+          dose_acid_count INTEGER NOT NULL DEFAULT 0,
+          irrigation_count INTEGER NOT NULL DEFAULT 0,
+          target_ec REAL NOT NULL DEFAULT 2.0,
+          target_ph REAL NOT NULL DEFAULT 5.8,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (summary_date, controller_serial, source)
+        );
+
+        CREATE TABLE IF NOT EXISTS yield_batches (
+          id TEXT PRIMARY KEY,
+          batch_code TEXT NOT NULL,
+          cycle_id TEXT,
+          farm_id TEXT NOT NULL,
+          facility_id TEXT NOT NULL DEFAULT '',
+          facility_name TEXT NOT NULL,
+          controller_serial TEXT NOT NULL DEFAULT '',
+          climate_serial TEXT NOT NULL DEFAULT '',
+          shared_climate_with TEXT NOT NULL DEFAULT '',
+          shared_dosing_with TEXT NOT NULL DEFAULT '',
+          crop_key TEXT NOT NULL,
+          crop_name TEXT NOT NULL,
+          started_at TEXT NOT NULL DEFAULT '',
+          harvest_date TEXT NOT NULL,
+          cycle_days INTEGER NOT NULL DEFAULT 1,
+          area_sqm REAL NOT NULL DEFAULT 100.0,
+          total_kg REAL NOT NULL DEFAULT 0.0,
+          grade_a_kg REAL NOT NULL DEFAULT 0.0,
+          grade_a_percent REAL NOT NULL DEFAULT 95.0,
+          yield_density REAL NOT NULL DEFAULT 0.0,
+          daily_rate_kg REAL NOT NULL DEFAULT 0.0,
+          avg_brix REAL NOT NULL DEFAULT 7.5,
+          target_ec REAL NOT NULL DEFAULT 2.0,
+          target_ph REAL NOT NULL DEFAULT 5.8,
+          avg_ec REAL NOT NULL DEFAULT 2.0,
+          avg_ph REAL NOT NULL DEFAULT 5.8,
+          avg_vpd REAL NOT NULL DEFAULT 1.1,
+          avg_vwc REAL NOT NULL DEFAULT 62.0,
+          avg_temp_air REAL NOT NULL DEFAULT 24.0,
+          in_target_pct REAL NOT NULL DEFAULT 90.0,
+          dose_a_count INTEGER NOT NULL DEFAULT 0,
+          dose_b_count INTEGER NOT NULL DEFAULT 0,
+          dose_acid_count INTEGER NOT NULL DEFAULT 0,
+          total_doses INTEGER NOT NULL DEFAULT 0,
+          doses_per_kg REAL NOT NULL DEFAULT 0.0,
+          notes TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
         """)
         self._conn.commit()
         self._ensure_default_license()
+        self._ensure_default_yield_data()
+
+    def _ensure_default_yield_data(self):
+        cnt = self._conn.execute('SELECT COUNT(*) AS c FROM yield_batches').fetchone()['c']
+        if cnt == 0:
+            now_iso = utc_now_iso()
+            seed_batches = [
+                (
+                    'batch-03', '2026-B03-TOM', 'cyc-tom-01', FARM_ID, 'venlo-bay-01',
+                    'Venlo Bay 01 · Peaked Glasshouse', 'AG-8841-NZ', 'IC-2201-NZ', '', '',
+                    normalize_crop_key('Vine Tomatoes (Campari F1)'), 'Vine Tomatoes (Campari F1)',
+                    days_offset_iso(94), days_offset_iso(10), 84, 250.0, 15300.0, 14596.0, 95.4, 61.2, 182.1, 8.4,
+                    2.50, 5.80, 2.52, 5.78, 1.15, 65.0, 24.2, 96.2, 490, 490, 100, 1080, 0.07,
+                    'Generative EC 2.50 steering with shared IntelliClimate VPD 1.15 kPa.', now_iso,
+                ),
+                (
+                    'batch-03b', '2026-B02-TOM', 'cyc-tom-01', FARM_ID, 'venlo-bay-01',
+                    'Venlo Bay 01 · Peaked Glasshouse', 'AG-8841-NZ', 'IC-2201-NZ', '', '',
+                    normalize_crop_key('Vine Tomatoes (Campari F1)'), 'Vine Tomatoes (Campari F1)',
+                    days_offset_iso(106), days_offset_iso(24), 82, 250.0, 14450.0, 13554.0, 93.8, 57.8, 176.2, 8.1,
+                    2.25, 5.85, 2.24, 5.86, 1.12, 64.0, 24.0, 92.5, 420, 420, 90, 930, 0.06,
+                    'Balanced EC 2.25 steering prior to mid-day K boost.', now_iso,
+                ),
+                (
+                    'batch-01', '2026-B01-TOM', 'cyc-tom-01', FARM_ID, 'venlo-bay-01',
+                    'Venlo Bay 01 · Peaked Glasshouse', 'AG-8841-NZ', 'IC-2201-NZ', '', '',
+                    normalize_crop_key('Vine Tomatoes (Campari F1)'), 'Vine Tomatoes (Campari F1)',
+                    days_offset_iso(148), days_offset_iso(68), 80, 250.0, 11900.0, 10531.0, 88.5, 47.6, 148.8, 7.2,
+                    1.85, 6.00, 1.85, 6.05, 1.05, 67.0, 24.8, 84.0, 320, 320, 75, 715, 0.06,
+                    'Baseline lower-EC recipe; higher vegetative growth and lower Brix.', now_iso,
+                ),
+                (
+                    'batch-06', '2026-B06-PEP', 'cyc-pep-01', FARM_ID, 'venlo-bay-02',
+                    'Venlo Bay 02 · Peaked Glasshouse', 'AG-8842-NZ', 'IC-2201-NZ', '', '',
+                    normalize_crop_key('Snack Peppers & Cucumbers'), 'Snack Peppers & Cucumbers',
+                    days_offset_iso(74), days_offset_iso(14), 60, 180.0, 9720.0, 9195.0, 94.6, 54.0, 162.0, 7.6,
+                    2.40, 5.85, 2.38, 5.85, 1.18, 62.0, 24.4, 93.4, 380, 380, 85, 845, 0.09,
+                    'Shared Bay Climate via IntelliClimate IC-2201-NZ; dedicated IntelliDose AG-8842-NZ.', now_iso,
+                ),
+            ]
+            self._conn.executemany(
+                """
+                INSERT INTO yield_batches (
+                  id, batch_code, cycle_id, farm_id, facility_id, facility_name,
+                  controller_serial, climate_serial, shared_climate_with, shared_dosing_with,
+                  crop_key, crop_name, started_at, harvest_date, cycle_days, area_sqm,
+                  total_kg, grade_a_kg, grade_a_percent, yield_density, daily_rate_kg, avg_brix,
+                  target_ec, target_ph, avg_ec, avg_ph, avg_vpd, avg_vwc, avg_temp_air,
+                  in_target_pct, dose_a_count, dose_b_count, dose_acid_count, total_doses,
+                  doses_per_kg, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                seed_batches,
+            )
+        cy_cnt = self._conn.execute('SELECT COUNT(*) AS c FROM crop_cycles').fetchone()['c']
+        if cy_cnt == 0:
+            now_iso = utc_now_iso()
+            seed_cycles = [
+                (
+                    'cyc-tom-01', FARM_ID, 'venlo-bay-01', 'Venlo Bay 01 · Peaked Glasshouse',
+                    'AG-8841-NZ', 'IC-2201-NZ', '', normalize_crop_key('Vine Tomatoes (Campari F1)'),
+                    'Vine Tomatoes (Campari F1)', 250.0, 2.40, 5.80, days_offset_iso(38), None, 'ACTIVE', now_iso,
+                ),
+                (
+                    'cyc-pep-01', FARM_ID, 'venlo-bay-02', 'Venlo Bay 02 · Peaked Glasshouse',
+                    'AG-8842-NZ', 'IC-2201-NZ', '', normalize_crop_key('Snack Peppers & Cucumbers'),
+                    'Snack Peppers & Cucumbers', 180.0, 2.40, 5.85, days_offset_iso(24), None, 'ACTIVE', now_iso,
+                ),
+                (
+                    'cyc-let-01', FARM_ID, 'nft-gutter-01', 'Hydroponic Gutter Beds · NFT Field A',
+                    'ID-4402-MY', 'IC-2201-NZ', '', normalize_crop_key('Crisphead Butter Lettuce'),
+                    'Crisphead Butter Lettuce', 120.0, 1.65, 5.85, days_offset_iso(16), None, 'ACTIVE', now_iso,
+                ),
+            ]
+            self._conn.executemany(
+                """
+                INSERT INTO crop_cycles (
+                  cycle_id, farm_id, facility_id, facility_name, controller_serial,
+                  climate_serial, shared_with, crop_key, crop_name, area_sqm,
+                  target_ec, target_ph, started_at, ended_at, status, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                seed_cycles,
+            )
+        self._conn.commit()
 
     def _ensure_default_license(self):
         cur = self._conn.execute(
@@ -567,6 +776,7 @@ class ProtoDatabase(object):
                 """,
                 (source, source, max_rows),
             )
+            self._rollup_reading_unlocked(metric_map, source)
             self._conn.commit()
         return [
             {
@@ -580,6 +790,110 @@ class ProtoDatabase(object):
             }
             for r in rows_to_insert
         ]
+
+    def _rollup_reading_unlocked(self, metric_map, source='TEST_GENERATOR'):
+        today = utc_today_date()
+        now_iso = utc_now_iso()
+        sp = self._conn.execute(
+            'SELECT target_ec, ec_deadband, target_ph, ph_deadband FROM zone_setpoints WHERE farm_id = ? AND zone_id = ?',
+            (FARM_ID, ZONE_ID),
+        ).fetchone()
+        t_ec = float(sp['target_ec']) if sp else 2.2
+        ec_db = float(sp['ec_deadband']) if sp else 0.15
+        t_ph = float(sp['target_ph']) if sp else 5.8
+        ph_db = float(sp['ph_deadband']) if sp else 0.20
+
+        ec_v = float(metric_map.get('ec', t_ec))
+        ph_v = float(metric_map.get('ph', t_ph))
+        vpd_v = float(metric_map.get('vpd', 1.15))
+        vwc_v = float(metric_map.get('vwc', 62.0))
+        temp_v = float(metric_map.get('temp_air', 24.0))
+        in_ok = 1 if (abs(ec_v - t_ec) <= ec_db and abs(ph_v - t_ph) <= ph_db) else 0
+
+        serials = [GATEWAY_ID]
+        active_rows = self._conn.execute(
+            "SELECT DISTINCT controller_serial, climate_serial FROM crop_cycles WHERE status = 'ACTIVE'"
+        ).fetchall()
+        for ar in active_rows:
+            c_ser = str(ar['controller_serial'] or '').strip()
+            cl_ser = str(ar['climate_serial'] or '').strip()
+            if c_ser and c_ser not in serials:
+                serials.append(c_ser)
+            if cl_ser and cl_ser not in serials:
+                serials.append(cl_ser)
+
+        for ser in serials:
+            self._conn.execute(
+                """
+                INSERT INTO daily_controller_summary (
+                  summary_date, controller_serial, farm_id, zone_id, source,
+                  sample_count, ec_sum, ph_sum, vpd_sum, vwc_sum, temp_air_sum,
+                  in_target_count, target_ec, target_ph, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(summary_date, controller_serial, source) DO UPDATE SET
+                  sample_count = sample_count + 1,
+                  ec_sum = ec_sum + excluded.ec_sum,
+                  ph_sum = ph_sum + excluded.ph_sum,
+                  vpd_sum = vpd_sum + excluded.vpd_sum,
+                  vwc_sum = vwc_sum + excluded.vwc_sum,
+                  temp_air_sum = temp_air_sum + excluded.temp_air_sum,
+                  in_target_count = in_target_count + excluded.in_target_count,
+                  target_ec = excluded.target_ec,
+                  target_ph = excluded.target_ph,
+                  updated_at = excluded.updated_at
+                """,
+                (today, ser, FARM_ID, ZONE_ID, source, ec_v, ph_v, vpd_v, vwc_v, temp_v, in_ok, t_ec, t_ph, now_iso),
+            )
+
+    def record_daily_dose(self, actuator_id, controller_serial='', source='USB_SERIAL', count=1):
+        today = utc_today_date()
+        now_iso = utc_now_iso()
+        act = str(actuator_id or '').lower()
+        da = int(count) if 'nutrient-a' in act or act == 'auto-dose-a' else 0
+        db_cnt = int(count) if 'nutrient-b' in act or act == 'auto-dose-b' else 0
+        dacid = int(count) if 'acid' in act else 0
+        dirrig = int(count) if 'irrigation' in act else 0
+        if act == 'auto-dose-pair':
+            da = int(count)
+            db_cnt = int(count)
+        if (da + db_cnt + dacid + dirrig) == 0:
+            return
+        with self._lock:
+            sp = self._conn.execute(
+                'SELECT target_ec, target_ph FROM zone_setpoints WHERE farm_id = ? AND zone_id = ?',
+                (FARM_ID, ZONE_ID),
+            ).fetchone()
+            t_ec = float(sp['target_ec']) if sp else 2.2
+            t_ph = float(sp['target_ph']) if sp else 5.8
+            targets = [GATEWAY_ID]
+            if controller_serial:
+                targets.append(str(controller_serial))
+            else:
+                active_rows = self._conn.execute(
+                    "SELECT DISTINCT controller_serial FROM crop_cycles WHERE status = 'ACTIVE'"
+                ).fetchall()
+                for ar in active_rows:
+                    cs = str(ar['controller_serial'] or '').strip()
+                    if cs and cs not in targets:
+                        targets.append(cs)
+            for ser in targets:
+                self._conn.execute(
+                    """
+                    INSERT INTO daily_controller_summary (
+                      summary_date, controller_serial, farm_id, zone_id, source,
+                      dose_a_count, dose_b_count, dose_acid_count, irrigation_count,
+                      target_ec, target_ph, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(summary_date, controller_serial, source) DO UPDATE SET
+                      dose_a_count = dose_a_count + excluded.dose_a_count,
+                      dose_b_count = dose_b_count + excluded.dose_b_count,
+                      dose_acid_count = dose_acid_count + excluded.dose_acid_count,
+                      irrigation_count = irrigation_count + excluded.irrigation_count,
+                      updated_at = excluded.updated_at
+                    """,
+                    (today, ser, FARM_ID, ZONE_ID, source, da, db_cnt, dacid, dirrig, t_ec, t_ph, now_iso),
+                )
+            self._conn.commit()
 
     def get_history(self, metric='ec', limit=60, source=None):
         safe_limit = max(1, min(500, int(limit)))
@@ -658,6 +972,335 @@ class ProtoDatabase(object):
             )
             self._conn.commit()
         return self.get_license()
+
+    def _compute_cycle_summary_unlocked(self, controller_serial, climate_serial='', started_at=None, default_ec=2.2, default_ph=5.8):
+        start_date = str(started_at or '')[:10] or days_offset_iso(30)
+        days_elapsed = compute_days_between(start_date)
+        c_ser = str(controller_serial or '').strip() or GATEWAY_ID
+        cl_ser = str(climate_serial or '').strip()
+
+        rows = self._conn.execute(
+            """
+            SELECT SUM(sample_count) AS n, SUM(ec_sum) AS ec_s, SUM(ph_sum) AS ph_s,
+                   SUM(vpd_sum) AS vpd_s, SUM(vwc_sum) AS vwc_s, SUM(temp_air_sum) AS temp_s,
+                   SUM(in_target_count) AS ok_n, SUM(dose_a_count) AS da, SUM(dose_b_count) AS db_c,
+                   SUM(dose_acid_count) AS dac, SUM(irrigation_count) AS irr,
+                   AVG(target_ec) AS t_ec, AVG(target_ph) AS t_ph
+            FROM daily_controller_summary
+            WHERE controller_serial = ? AND summary_date >= ?
+            """,
+            (c_ser, start_date),
+        ).fetchone()
+        n = int(rows['n'] or 0) if rows else 0
+        if n == 0:
+            rows = self._conn.execute(
+                """
+                SELECT SUM(sample_count) AS n, SUM(ec_sum) AS ec_s, SUM(ph_sum) AS ph_s,
+                       SUM(vpd_sum) AS vpd_s, SUM(vwc_sum) AS vwc_s, SUM(temp_air_sum) AS temp_s,
+                       SUM(in_target_count) AS ok_n, SUM(dose_a_count) AS da, SUM(dose_b_count) AS db_c,
+                       SUM(dose_acid_count) AS dac, SUM(irrigation_count) AS irr,
+                       AVG(target_ec) AS t_ec, AVG(target_ph) AS t_ph
+                FROM daily_controller_summary
+                WHERE controller_serial = ? AND summary_date >= ?
+                """,
+                (GATEWAY_ID, start_date),
+            ).fetchone()
+            n = int(rows['n'] or 0) if rows else 0
+
+        avg_ec = round(float(rows['ec_s']) / n, 2) if n > 0 else round(float(default_ec or 2.2), 2)
+        avg_ph = round(float(rows['ph_s']) / n, 2) if n > 0 else round(float(default_ph or 5.8), 2)
+        avg_vpd = round(float(rows['vpd_s']) / n, 2) if n > 0 else 1.15
+        avg_vwc = round(float(rows['vwc_s']) / n, 1) if n > 0 else 64.0
+        avg_temp = round(float(rows['temp_s']) / n, 1) if n > 0 else 24.0
+        in_target = round((float(rows['ok_n'] or 0) / n) * 100.0, 1) if n > 0 else 94.0
+        da = int(rows['da'] or 0) if rows else 0
+        db_c = int(rows['db_c'] or 0) if rows else 0
+        dac = int(rows['dac'] or 0) if rows else 0
+        t_ec = round(float(rows['t_ec']), 2) if (rows and rows['t_ec'] is not None) else round(float(default_ec or 2.2), 2)
+        t_ph = round(float(rows['t_ph']), 2) if (rows and rows['t_ph'] is not None) else round(float(default_ph or 5.8), 2)
+
+        if cl_ser and cl_ser != c_ser:
+            cl_row = self._conn.execute(
+                """
+                SELECT SUM(sample_count) AS n, SUM(vpd_sum) AS vpd_s, SUM(temp_air_sum) AS temp_s
+                FROM daily_controller_summary
+                WHERE controller_serial = ? AND summary_date >= ?
+                """,
+                (cl_ser, start_date),
+            ).fetchone()
+            cl_n = int(cl_row['n'] or 0) if cl_row else 0
+            if cl_n > 0:
+                avg_vpd = round(float(cl_row['vpd_s']) / cl_n, 2)
+                avg_temp = round(float(cl_row['temp_s']) / cl_n, 1)
+
+        return {
+            'days_elapsed': days_elapsed,
+            'sample_count': n,
+            'avg_ec': avg_ec,
+            'avg_ph': avg_ph,
+            'avg_vpd': avg_vpd,
+            'avg_vwc': avg_vwc,
+            'avg_temp_air': avg_temp,
+            'in_target_pct': in_target,
+            'dose_a_count': da,
+            'dose_b_count': db_c,
+            'dose_acid_count': dac,
+            'total_doses': da + db_c + dac,
+            'target_ec': t_ec,
+            'target_ph': t_ph,
+        }
+
+    def list_crop_cycles(self, farm_id=None):
+        with self._lock:
+            if farm_id:
+                rows = self._conn.execute(
+                    'SELECT * FROM crop_cycles WHERE farm_id = ? ORDER BY updated_at DESC',
+                    (farm_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    'SELECT * FROM crop_cycles ORDER BY updated_at DESC'
+                ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d['summary'] = self._compute_cycle_summary_unlocked(
+                    d.get('controller_serial'),
+                    d.get('climate_serial') or '',
+                    d.get('started_at'),
+                    d.get('target_ec') or 2.2,
+                    d.get('target_ph') or 5.8,
+                )
+                out.append(d)
+            return out
+
+    def upsert_crop_cycle(self, payload):
+        crop_name = str(payload.get('crop_name') or '').strip()
+        if not crop_name:
+            return None
+        crop_key = normalize_crop_key(crop_name) or crop_name.lower()
+        ctrl_serial = str(payload.get('controller_serial') or '').strip() or GATEWAY_ID
+        climate_serial = str(payload.get('climate_serial') or '').strip()
+        farm_id = str(payload.get('farm_id') or FARM_ID).strip()
+        fac_id = str(payload.get('facility_id') or '').strip()
+        fac_name = str(payload.get('facility_name') or 'Grow Facility').strip()
+        shared_with = str(payload.get('shared_with') or '').strip()
+        try:
+            area_sqm = max(1.0, float(payload.get('area_sqm') or 100.0))
+        except Exception:
+            area_sqm = 100.0
+        try:
+            target_ec = float(payload.get('target_ec') or 2.2)
+        except Exception:
+            target_ec = 2.2
+        try:
+            target_ph = float(payload.get('target_ph') or 5.8)
+        except Exception:
+            target_ph = 5.8
+        started_at = str(payload.get('started_at') or utc_today_date())[:10]
+        now_iso = utc_now_iso()
+        cycle_id = str(payload.get('cycle_id') or '').strip()
+
+        with self._lock:
+            if not cycle_id:
+                existing = self._conn.execute(
+                    "SELECT cycle_id, started_at FROM crop_cycles WHERE farm_id = ? AND controller_serial = ? AND crop_key = ? AND status = 'ACTIVE'",
+                    (farm_id, ctrl_serial, crop_key),
+                ).fetchone()
+                if existing:
+                    cycle_id = existing['cycle_id']
+                    if not payload.get('started_at'):
+                        started_at = existing['started_at']
+                else:
+                    cycle_id = 'cyc-{}'.format(str(uuid.uuid4())[:8])
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO crop_cycles (
+                  cycle_id, farm_id, facility_id, facility_name, controller_serial,
+                  climate_serial, shared_with, crop_key, crop_name, area_sqm,
+                  target_ec, target_ph, started_at, ended_at, status, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?)
+                """,
+                (
+                    cycle_id, farm_id, fac_id, fac_name, ctrl_serial, climate_serial,
+                    shared_with, crop_key, crop_name, area_sqm, target_ec, target_ph,
+                    started_at, now_iso,
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute('SELECT * FROM crop_cycles WHERE cycle_id = ?', (cycle_id,)).fetchone()
+            res = dict(row)
+            res['summary'] = self._compute_cycle_summary_unlocked(
+                ctrl_serial, climate_serial, started_at, target_ec, target_ph
+            )
+            return res
+
+    def list_yield_batches(self, farm_id=None, crop_name=None):
+        with self._lock:
+            rows = self._conn.execute(
+                'SELECT * FROM yield_batches ORDER BY harvest_date DESC, created_at DESC'
+            ).fetchall()
+            items = [dict(r) for r in rows]
+        if farm_id:
+            items = [b for b in items if b.get('farm_id') == farm_id]
+        if crop_name:
+            target_key = normalize_crop_key(crop_name)
+            items = [b for b in items if b.get('crop_key') == target_key]
+        by_crop = {}
+        for b in items:
+            ck = b.get('crop_key') or normalize_crop_key(b.get('crop_name'))
+            by_crop.setdefault(ck, []).append(b)
+        best_by_crop = {}
+        for ck, grp in by_crop.items():
+            ranked = sorted(grp, key=lambda x: float(x.get('yield_density') or 0.0), reverse=True)
+            top = ranked[0]
+            runner = ranked[1] if len(ranked) > 1 else None
+            delta_pct = 0.0
+            if runner and float(runner.get('yield_density') or 0) > 0:
+                delta_pct = round(
+                    ((float(top['yield_density']) - float(runner['yield_density'])) / float(runner['yield_density'])) * 100.0,
+                    1,
+                )
+            best_by_crop[ck] = {
+                'crop_key': ck,
+                'crop_name': top.get('crop_name'),
+                'best_batch_id': top.get('id'),
+                'best_batch_code': top.get('batch_code'),
+                'best_density': top.get('yield_density'),
+                'runner_up_density': runner.get('yield_density') if runner else None,
+                'delta_pct': delta_pct,
+                'winning_target_ec': top.get('target_ec'),
+                'winning_target_ph': top.get('target_ph'),
+                'winning_avg_vpd': top.get('avg_vpd'),
+                'total_doses': top.get('total_doses'),
+                'in_target_pct': top.get('in_target_pct'),
+            }
+        return {'batches': items, 'best_by_crop': best_by_crop}
+
+    def record_yield_batch(self, payload):
+        crop_name = str(payload.get('crop_name') or payload.get('crop') or '').strip()
+        if not crop_name:
+            return {'ok': False, 'error': 'Crop name is required'}
+        try:
+            total_kg = float(payload.get('total_kg') or payload.get('totalKg') or 0)
+            area_sqm = float(payload.get('area_sqm') or payload.get('areaSqM') or 0)
+        except Exception:
+            total_kg = 0.0
+            area_sqm = 0.0
+        if total_kg <= 0 or area_sqm <= 0:
+            return {'ok': False, 'error': 'Total Harvest (kg) and Area (m2) must be greater than 0'}
+
+        crop_key = normalize_crop_key(crop_name) or crop_name.lower()
+        farm_id = str(payload.get('farm_id') or payload.get('farmId') or FARM_ID).strip()
+        fac_id = str(payload.get('facility_id') or '').strip()
+        fac_name = str(payload.get('facility_name') or payload.get('facilityName') or 'Grow Bay').strip()
+        ctrl_serial = str(payload.get('controller_serial') or payload.get('controllerSerial') or '').strip()
+        climate_serial = str(payload.get('climate_serial') or payload.get('climateSerial') or '').strip()
+        shared_climate_with = str(payload.get('shared_climate_with') or '').strip()
+        shared_dosing_with = str(payload.get('shared_dosing_with') or '').strip()
+        cycle_id = str(payload.get('cycle_id') or '').strip()
+        harvest_date = str(payload.get('harvest_date') or payload.get('harvestDate') or utc_today_date())[:10]
+        now_iso = utc_now_iso()
+
+        with self._lock:
+            cycle_row = None
+            if cycle_id:
+                cycle_row = self._conn.execute('SELECT * FROM crop_cycles WHERE cycle_id = ?', (cycle_id,)).fetchone()
+            elif ctrl_serial:
+                cycle_row = self._conn.execute(
+                    "SELECT * FROM crop_cycles WHERE farm_id = ? AND controller_serial = ? AND crop_key = ? AND status = 'ACTIVE' ORDER BY updated_at DESC LIMIT 1",
+                    (farm_id, ctrl_serial, crop_key),
+                ).fetchone()
+            if cycle_row and cycle_row['crop_key']:
+                crop_key = cycle_row['crop_key']
+                crop_name = cycle_row['crop_name']
+            started_at = (cycle_row['started_at'] if cycle_row else str(payload.get('started_at') or ''))[:10]
+            if not started_at:
+                try:
+                    c_days_req = max(1, int(payload.get('cycle_days') or payload.get('cycleDays') or 45))
+                except Exception:
+                    c_days_req = 45
+                started_at = days_offset_iso(c_days_req)
+
+            summary = self._compute_cycle_summary_unlocked(
+                ctrl_serial or (cycle_row['controller_serial'] if cycle_row else GATEWAY_ID),
+                climate_serial or (cycle_row['climate_serial'] if cycle_row else ''),
+                started_at,
+                float(payload.get('target_ec') or (cycle_row['target_ec'] if cycle_row else 2.2)),
+                float(payload.get('target_ph') or (cycle_row['target_ph'] if cycle_row else 5.8)),
+            )
+
+            try:
+                cycle_days = max(1, int(payload.get('cycle_days') or payload.get('cycleDays') or summary['days_elapsed']))
+            except Exception:
+                cycle_days = summary['days_elapsed']
+
+            grade_a_kg = payload.get('grade_a_kg') or payload.get('gradeAKg')
+            grade_a_pct = payload.get('grade_a_percent') or payload.get('gradeAPercent')
+            if grade_a_kg is not None:
+                ga_kg_val = max(0.0, min(total_kg, float(grade_a_kg)))
+                ga_pct_val = round((ga_kg_val / total_kg) * 100.0, 1)
+            elif grade_a_pct is not None:
+                ga_pct_val = round(max(0.0, min(100.0, float(grade_a_pct))), 1)
+                ga_kg_val = round(total_kg * (ga_pct_val / 100.0), 1)
+            else:
+                ga_pct_val = 95.0
+                ga_kg_val = round(total_kg * 0.95, 1)
+
+            yield_density = round(total_kg / area_sqm, 1)
+            daily_rate = round(total_kg / cycle_days, 1)
+            try:
+                avg_brix = round(float(payload.get('avg_brix') or payload.get('avgBrix') or 7.8), 1)
+            except Exception:
+                avg_brix = 7.8
+
+            avg_ec = float(payload.get('avg_ec')) if payload.get('avg_ec') is not None else summary['avg_ec']
+            avg_ph = float(payload.get('avg_ph')) if payload.get('avg_ph') is not None else summary['avg_ph']
+            avg_vpd = float(payload.get('avg_vpd')) if payload.get('avg_vpd') is not None else summary['avg_vpd']
+            avg_vwc = float(payload.get('avg_vwc')) if payload.get('avg_vwc') is not None else summary['avg_vwc']
+            avg_temp = float(payload.get('avg_temp_air')) if payload.get('avg_temp_air') is not None else summary['avg_temp_air']
+            in_target = float(payload.get('in_target_pct')) if payload.get('in_target_pct') is not None else summary['in_target_pct']
+            da = int(payload.get('dose_a_count')) if payload.get('dose_a_count') is not None else summary['dose_a_count']
+            db_c = int(payload.get('dose_b_count')) if payload.get('dose_b_count') is not None else summary['dose_b_count']
+            dac = int(payload.get('dose_acid_count')) if payload.get('dose_acid_count') is not None else summary['dose_acid_count']
+            total_doses = int(payload.get('total_doses')) if payload.get('total_doses') is not None else (da + db_c + dac)
+            doses_per_kg = round(total_doses / total_kg, 2) if total_kg > 0 else 0.0
+            t_ec = float(payload.get('target_ec')) if payload.get('target_ec') is not None else summary['target_ec']
+            t_ph = float(payload.get('target_ph')) if payload.get('target_ph') is not None else summary['target_ph']
+
+            existing_cnt = self._conn.execute('SELECT COUNT(*) AS c FROM yield_batches').fetchone()['c']
+            batch_id = str(payload.get('id') or 'batch-{}'.format(str(uuid.uuid4())[:6]))
+            batch_code = str(payload.get('batch_code') or payload.get('batchCode') or '').strip().upper()
+            if not batch_code:
+                prefix = re.sub(r'[^A-Z]', '', crop_name.upper())[:3] or 'CRP'
+                batch_code = '2026-B{:02d}-{}'.format(existing_cnt + 1, prefix)
+            notes = str(payload.get('notes') or 'Logged via Autogrow Cycle Yield Engine.').strip()
+
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO yield_batches (
+                  id, batch_code, cycle_id, farm_id, facility_id, facility_name,
+                  controller_serial, climate_serial, shared_climate_with, shared_dosing_with,
+                  crop_key, crop_name, started_at, harvest_date, cycle_days, area_sqm,
+                  total_kg, grade_a_kg, grade_a_percent, yield_density, daily_rate_kg, avg_brix,
+                  target_ec, target_ph, avg_ec, avg_ph, avg_vpd, avg_vwc, avg_temp_air,
+                  in_target_pct, dose_a_count, dose_b_count, dose_acid_count, total_doses,
+                  doses_per_kg, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    batch_id, batch_code, cycle_id or (cycle_row['cycle_id'] if cycle_row else None),
+                    farm_id, fac_id, fac_name, ctrl_serial, climate_serial,
+                    shared_climate_with, shared_dosing_with, crop_key, crop_name,
+                    started_at, harvest_date, cycle_days, area_sqm, total_kg, ga_kg_val,
+                    ga_pct_val, yield_density, daily_rate, avg_brix, t_ec, t_ph,
+                    avg_ec, avg_ph, avg_vpd, avg_vwc, avg_temp, in_target, da, db_c, dac,
+                    total_doses, doses_per_kg, notes, now_iso,
+                ),
+            )
+            self._conn.commit()
+            saved = dict(self._conn.execute('SELECT * FROM yield_batches WHERE id = ?', (batch_id,)).fetchone())
+        return {'ok': True, 'batch': saved}
 
 
 def build_ws_frame(text_payload, opcode=0x1):
@@ -961,6 +1604,14 @@ class EdgeProtoRuntime(object):
                 'executed_at': now_iso,
             }
 
+        if action == 'RUN_TIMED' and act_id:
+            self.db.record_daily_dose(
+                act_id,
+                controller_serial=str(cmd.get('controller_serial') or ''),
+                source='USB_SERIAL' if len(self.usb_devices) > 0 else 'TEST_GENERATOR',
+                count=1,
+            )
+
         self.db.log_event(
             issued_by,
             'COMMAND',
@@ -1042,6 +1693,11 @@ class EdgeProtoRuntime(object):
         if need_sample:
             sample = self._compute_next_test_metrics()
             inserted = self.db.insert_telemetry_batch(sample, source='TEST_GENERATOR')
+            if int(self.test_phase * 10) % 7 == 0:
+                self.db.record_daily_dose('auto-dose-pair', source='TEST_GENERATOR', count=1)
+                sp_cur = self.db.get_setpoint() or {}
+                if sample.get('ph', 5.8) > float(sp_cur.get('target_ph') or 5.8) + 0.04:
+                    self.db.record_daily_dose('pump-acid', source='TEST_GENERATOR', count=1)
             with self.lock:
                 if self.test_generator_enabled:
                     self.last_test_sample_at = now_ts
@@ -1402,6 +2058,21 @@ class ProtoRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, RUNTIME.db.get_license() or {})
             return
 
+        if path == '/api/cycles':
+            qs = urllib.parse.parse_qs(parsed.query)
+            fid = qs.get('farmId', [None])[0]
+            self._send_json(200, {'cycles': RUNTIME.db.list_crop_cycles(farm_id=fid)})
+            return
+
+        if path == '/api/yield/batches':
+            qs = urllib.parse.parse_qs(parsed.query)
+            fid = qs.get('farmId', [None])[0]
+            cname = qs.get('crop', [None])[0]
+            res = RUNTIME.db.list_yield_batches(farm_id=fid, crop_name=cname)
+            res['cycles'] = RUNTIME.db.list_crop_cycles(farm_id=fid)
+            self._send_json(200, res)
+            return
+
         if path == '/api/alarms':
             self._send_json(200, RUNTIME.db.get_active_alarms())
             return
@@ -1576,6 +2247,72 @@ class ProtoRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {'success': True, 'license': saved})
             return
 
+        if path == '/api/cycles':
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {'error': 'Invalid crop cycle payload'})
+                return
+            saved_cycle = RUNTIME.db.upsert_crop_cycle(body)
+            if not saved_cycle:
+                self._send_json(400, {'error': 'crop_name is required'})
+                return
+            RUNTIME.db.log_event(
+                self.client_address[0],
+                'CYCLE_SAVED',
+                '{} on {} ({} m2)'.format(
+                    saved_cycle['crop_name'], saved_cycle['controller_serial'], saved_cycle['area_sqm']
+                ),
+            )
+            RUNTIME.broadcast_tick(reason='CYCLE_UPDATED')
+            self._send_json(200, {'success': True, 'cycle': saved_cycle})
+            return
+
+        if path == '/api/yield/batches':
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {'error': 'Invalid harvest batch payload'})
+                return
+            res = RUNTIME.db.record_yield_batch(body)
+            if not res.get('ok'):
+                self._send_json(400, res)
+                return
+            batch_obj = res['batch']
+            RUNTIME.db.log_event(
+                self.client_address[0],
+                'YIELD_BATCH',
+                '{} · {} · {} kg/m2 (EC {} / {} doses)'.format(
+                    batch_obj['batch_code'], batch_obj['crop_name'], batch_obj['yield_density'],
+                    batch_obj['avg_ec'], batch_obj['total_doses'],
+                ),
+            )
+            RUNTIME.broadcast_tick(reason='YIELD_BATCH_RECORDED')
+            self._send_json(200, {'success': True, 'batch': batch_obj})
+            return
+
+        if path == '/api/yield/apply-recipe':
+            body = self._read_json_body() or {}
+            t_ec = body.get('target_ec')
+            t_ph = body.get('target_ph')
+            cur_sp = RUNTIME.db.get_setpoint() or {}
+            next_sp = {
+                'crop_profile': str(body.get('crop_name') or cur_sp.get('crop_profile') or 'Winning Yield Recipe'),
+                'target_ec': float(t_ec) if t_ec is not None else float(cur_sp.get('target_ec') or 2.4),
+                'target_ph': float(t_ph) if t_ph is not None else float(cur_sp.get('target_ph') or 5.8),
+                'target_vpd': float(body.get('target_vpd')) if body.get('target_vpd') is not None else float(cur_sp.get('target_vpd') or 1.15),
+            }
+            RUNTIME.db.save_setpoint(next_sp)
+            saved = RUNTIME.db.get_setpoint()
+            RUNTIME.db.log_event(
+                self.client_address[0],
+                'RECIPE_APPLIED',
+                'Applied Winning Yield Recipe ({} -> EC {} / pH {})'.format(
+                    next_sp['crop_profile'], saved['target_ec'], saved['target_ph']
+                ),
+            )
+            RUNTIME.broadcast_tick(reason='SETPOINT_UPDATED')
+            self._send_json(200, {'success': True, 'setpoint': saved})
+            return
+
         if path == '/api/wifi/configure':
             body = self._read_json_body()
             if body is None:
@@ -1633,6 +2370,8 @@ def cloud_relay_loop(stop_event):
                 batch = list(RUNTIME.pending_relay_readings)
                 RUNTIME.pending_relay_readings = []
             tick['telemetry_readings'] = batch
+            tick['crop_cycles'] = RUNTIME.db.list_crop_cycles()
+            tick['yield_batches'] = RUNTIME.db.list_yield_batches().get('batches', [])
             req = urllib.request.Request(
                 relay_url + '/api/relay/ingest',
                 data=json.dumps(tick).encode('utf-8'),
@@ -1670,6 +2409,10 @@ def cloud_relay_loop(stop_event):
             if reply.get('license'):
                 RUNTIME.db.save_license(reply['license'])
                 RUNTIME.broadcast_tick(reason='CLOUD_LICENSE')
+            for cy in reply.get('cycles', []):
+                RUNTIME.db.upsert_crop_cycle(cy)
+            for yb in reply.get('yield_batches', []):
+                RUNTIME.db.record_yield_batch(yb)
         except Exception:
             if batch:
                 with RUNTIME.lock:

@@ -14,6 +14,9 @@ export default function App() {
   const {
     metrics,
     telemetryHistory,
+    cropCycles,
+    yieldBatches,
+    bestYieldByCrop,
     actuators,
     active_alarms,
     setpoint,
@@ -34,6 +37,8 @@ export default function App() {
     sendPing,
     emitTestAlarm,
     toggleTestTelemetry,
+    recordYieldBatch,
+    applyWinningYieldRecipe,
     scanWifiNetworks,
     configureWifi,
     updateLicense
@@ -235,6 +240,9 @@ export default function App() {
           onActiveFarmIndexChange={setCurrentFarmIndex}
           metrics={metrics}
           telemetryHistory={telemetryHistory}
+          cropCycles={cropCycles}
+          yieldBatches={yieldBatches}
+          bestYieldByCrop={bestYieldByCrop}
           actuators={actuators}
           active_alarms={active_alarms}
           setpoint={setpoint}
@@ -255,6 +263,8 @@ export default function App() {
           onSendPing={sendPing}
           onEmitTestAlarm={emitTestAlarm}
           onToggleTestTelemetry={toggleTestTelemetry}
+          onRecordYieldBatch={recordYieldBatch}
+          onApplyWinningYieldRecipe={applyWinningYieldRecipe}
           onScanWifi={scanWifiNetworks}
           onConfigureWifi={configureWifi}
           onUpdateLicense={updateLicense}

@@ -36,6 +36,92 @@ export interface GatewayLicenseInfo {
   updated_at?: string;
 }
 
+export interface ScadaCropCycle {
+  cycle_id: string;
+  farm_id: string;
+  facility_id: string;
+  facility_name: string;
+  controller_serial: string;
+  climate_serial?: string;
+  shared_with?: string;
+  crop_key: string;
+  crop_name: string;
+  area_sqm: number;
+  target_ec: number;
+  target_ph: number;
+  started_at: string;
+  status: string;
+  summary?: {
+    days_elapsed: number;
+    avg_ec: number;
+    avg_ph: number;
+    avg_vpd: number;
+    avg_vwc: number;
+    avg_temp_air: number;
+    in_target_pct: number;
+    dose_a_count: number;
+    dose_b_count: number;
+    dose_acid_count: number;
+    total_doses: number;
+    target_ec: number;
+    target_ph: number;
+  };
+}
+
+export interface ScadaYieldBatch {
+  id: string;
+  batch_code: string;
+  cycle_id?: string | null;
+  farm_id: string;
+  facility_id?: string;
+  facility_name: string;
+  controller_serial?: string;
+  climate_serial?: string;
+  shared_climate_with?: string;
+  shared_dosing_with?: string;
+  crop_key: string;
+  crop_name: string;
+  started_at?: string;
+  harvest_date: string;
+  cycle_days: number;
+  area_sqm: number;
+  total_kg: number;
+  grade_a_kg: number;
+  grade_a_percent: number;
+  yield_density: number;
+  daily_rate_kg: number;
+  avg_brix: number;
+  target_ec: number;
+  target_ph: number;
+  avg_ec: number;
+  avg_ph: number;
+  avg_vpd: number;
+  avg_vwc: number;
+  avg_temp_air: number;
+  in_target_pct: number;
+  dose_a_count: number;
+  dose_b_count: number;
+  dose_acid_count: number;
+  total_doses: number;
+  doses_per_kg: number;
+  notes?: string;
+}
+
+export interface ScadaBestRecipeInfo {
+  crop_key: string;
+  crop_name: string;
+  best_batch_id: string;
+  best_batch_code: string;
+  best_density: number;
+  runner_up_density: number | null;
+  delta_pct: number;
+  winning_target_ec: number;
+  winning_target_ph: number;
+  winning_avg_vpd: number;
+  total_doses: number;
+  in_target_pct: number;
+}
+
 export interface TelemetryHistoryPoint {
   metric: string;
   value: number;
@@ -86,6 +172,9 @@ export interface GatewayHardwareTelemetry {
 export interface LiveTelemetryState {
   metrics: Record<string, number>;
   telemetryHistory: Record<string, TelemetryHistoryPoint[]>;
+  cropCycles: ScadaCropCycle[];
+  yieldBatches: ScadaYieldBatch[];
+  bestYieldByCrop: Record<string, ScadaBestRecipeInfo>;
   actuators: Record<string, ActuatorState>;
   active_alarms: AlarmEvent[];
   setpoint: ZoneSetpoint | null;
@@ -108,6 +197,9 @@ export interface LiveTelemetryState {
   emitTestAlarm: () => Promise<boolean>;
   toggleTestTelemetry: (opts: { enabled?: boolean; clearTestData?: boolean }) => Promise<{ ok: boolean; testGeneratorEnabled?: boolean; testRowCount?: number; error?: string }>;
   refreshHistory: () => Promise<void>;
+  refreshYieldData: () => Promise<void>;
+  recordYieldBatch: (payload: Record<string, unknown>) => Promise<{ ok: boolean; batch?: ScadaYieldBatch; error?: string }>;
+  applyWinningYieldRecipe: (batch: ScadaYieldBatch) => Promise<boolean>;
   scanWifiNetworks: () => Promise<{ ok: boolean; networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>; error?: string }>;
   configureWifi: (ssid: string, password: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   updateLicense: (patch: Partial<GatewayLicenseInfo>) => Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }>;
@@ -196,6 +288,9 @@ export function useFarmWebSocket(): LiveTelemetryState {
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [gatewayTelemetry, setGatewayTelemetry] = useState<GatewayHardwareTelemetry | null>(null);
   const [telemetryHistory, setTelemetryHistory] = useState<Record<string, TelemetryHistoryPoint[]>>({});
+  const [cropCycles, setCropCycles] = useState<ScadaCropCycle[]>([]);
+  const [yieldBatches, setYieldBatches] = useState<ScadaYieldBatch[]>([]);
+  const [bestYieldByCrop, setBestYieldByCrop] = useState<Record<string, ScadaBestRecipeInfo>>({});
   const lastHistoryFetchRef = useRef<number>(0);
 
   const [telemetry, setTelemetry] = useState<{
@@ -408,6 +503,18 @@ export function useFarmWebSocket(): LiveTelemetryState {
               setTelemetryHistory(json.series);
             })
             .catch(() => undefined);
+          const yieldTarget = withGatewayQuery(`${chosenBase}/api/yield/batches`, chosenMode, gwId);
+          fetch(yieldTarget)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (generationRef.current !== myGen || !json) return;
+              if (Array.isArray(json.batches)) setYieldBatches(json.batches);
+              if (Array.isArray(json.cycles)) setCropCycles(json.cycles);
+              if (json.best_by_crop && typeof json.best_by_crop === 'object') {
+                setBestYieldByCrop(json.best_by_crop);
+              }
+            })
+            .catch(() => undefined);
         };
 
         ws.onmessage = (event) => {
@@ -470,6 +577,24 @@ export function useFarmWebSocket(): LiveTelemetryState {
               });
               const reason = String(data.reason || '');
               const nowMs = Date.now();
+              if (
+                reason === 'CYCLE_UPDATED' ||
+                reason === 'YIELD_BATCH_RECORDED' ||
+                reason === 'COMMAND_EXECUTED'
+              ) {
+                const yieldTarget = withGatewayQuery(`${chosenBase}/api/yield/batches`, chosenMode, gwId);
+                fetch(yieldTarget)
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((json) => {
+                    if (generationRef.current !== myGen || !json) return;
+                    if (Array.isArray(json.batches)) setYieldBatches(json.batches);
+                    if (Array.isArray(json.cycles)) setCropCycles(json.cycles);
+                    if (json.best_by_crop && typeof json.best_by_crop === 'object') {
+                      setBestYieldByCrop(json.best_by_crop);
+                    }
+                  })
+                  .catch(() => undefined);
+              }
               if (
                 reason.startsWith('TEST_TELEMETRY') ||
                 reason === 'TEST_DATA_CLEARED' ||
@@ -705,9 +830,76 @@ export function useFarmWebSocket(): LiveTelemetryState {
     [activeHttpBase, routeMode, selectedGatewayId]
   );
 
+  const refreshYieldData = useCallback(async () => {
+    if (!activeHttpBase || routeMode === 'DEMO') return;
+    try {
+      const target = withGatewayQuery(`${activeHttpBase}/api/yield/batches`, routeMode, selectedGatewayId);
+      const res = await fetch(target);
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.batches)) setYieldBatches(json.batches);
+        if (Array.isArray(json?.cycles)) setCropCycles(json.cycles);
+        if (json?.best_by_crop && typeof json.best_by_crop === 'object') {
+          setBestYieldByCrop(json.best_by_crop);
+        }
+      }
+    } catch {
+      // ignore refresh error
+    }
+  }, [activeHttpBase, routeMode, selectedGatewayId]);
+
+  const recordYieldBatch = useCallback(
+    async (payload: Record<string, unknown>) => {
+      if (!activeHttpBase || routeMode === 'DEMO') {
+        return { ok: false, error: 'Running in Demo mode — batch stored locally.' };
+      }
+      try {
+        const target = withGatewayQuery(`${activeHttpBase}/api/yield/batches`, routeMode, selectedGatewayId);
+        const res = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const json = await res.json();
+        if (!res.ok) return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        await refreshYieldData();
+        return { ok: true, batch: json?.batch };
+      } catch {
+        return { ok: false, error: 'Gateway unreachable when saving harvest batch.' };
+      }
+    },
+    [activeHttpBase, routeMode, selectedGatewayId, refreshYieldData]
+  );
+
+  const applyWinningYieldRecipe = useCallback(
+    async (batch: ScadaYieldBatch) => {
+      if (!activeHttpBase || routeMode === 'DEMO') return false;
+      try {
+        const target = withGatewayQuery(`${activeHttpBase}/api/yield/apply-recipe`, routeMode, selectedGatewayId);
+        const res = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            crop_name: batch.crop_name,
+            target_ec: batch.target_ec || batch.avg_ec,
+            target_ph: batch.target_ph || batch.avg_ph,
+            target_vpd: batch.avg_vpd || 1.15,
+          }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    [activeHttpBase, routeMode, selectedGatewayId]
+  );
+
   return {
     ...telemetry,
     telemetryHistory,
+    cropCycles,
+    yieldBatches,
+    bestYieldByCrop,
     routeMode,
     activeHttpBase,
     lanUrl,
@@ -725,6 +917,9 @@ export function useFarmWebSocket(): LiveTelemetryState {
     emitTestAlarm,
     toggleTestTelemetry,
     refreshHistory,
+    refreshYieldData,
+    recordYieldBatch,
+    applyWinningYieldRecipe,
     scanWifiNetworks,
     configureWifi,
     updateLicense

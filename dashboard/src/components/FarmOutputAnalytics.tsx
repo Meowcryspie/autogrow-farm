@@ -16,7 +16,10 @@ import {
 interface HarvestBatch {
   id: string;
   batchCode: string;
+  cycleId?: string | null;
   facility: string;
+  controllerSerial?: string;
+  climateSerial?: string;
   crop: string;
   variety: string;
   harvestDate: string;
@@ -26,19 +29,49 @@ interface HarvestBatch {
   yieldDensity: number; // kg/m²
   gradeAPercent: number; // %
   avgBrix: number; // °Bx
+  targetEc?: number;
+  targetPh?: number;
   avgEc: number; // mS/cm
   avgPh: number; // pH
+  avgVpd?: number;
+  inTargetPct?: number;
+  totalDoses?: number;
   waterPerKg: number; // L/kg
   nutrientsPerKg: number; // g/kg
   notes: string;
+  rawScadaBatch?: ScadaYieldBatch;
 }
 
-export const FarmOutputAnalytics: React.FC = () => {
+import type {
+  ScadaBestRecipeInfo,
+  ScadaCropCycle,
+  ScadaYieldBatch,
+} from '../hooks/useFarmWebSocket';
+
+interface FarmOutputAnalyticsProps {
+  liveCycles?: ScadaCropCycle[];
+  liveBatches?: ScadaYieldBatch[];
+  bestByCrop?: Record<string, ScadaBestRecipeInfo>;
+  isConnectedGateway?: boolean;
+  onRecordBatch?: (payload: Record<string, unknown>) => Promise<{ ok: boolean; batch?: ScadaYieldBatch; error?: string }>;
+  onApplyWinningRecipe?: (batch: ScadaYieldBatch) => Promise<boolean>;
+}
+
+export const FarmOutputAnalytics: React.FC<FarmOutputAnalyticsProps> = ({
+  liveCycles = [],
+  liveBatches = [],
+  bestByCrop = {},
+  isConnectedGateway = false,
+  onRecordBatch,
+  onApplyWinningRecipe,
+}) => {
   const [batches, setBatches] = useState<HarvestBatch[]>([
     {
       id: 'batch-03',
       batchCode: '2026-B03-TOM',
       facility: 'Venlo Bay 01 (Peaked Glasshouse)',
+      controllerSerial: 'AG-8841-NZ',
+      climateSerial: 'IC-2201-NZ',
       crop: 'Vine Tomatoes',
       variety: 'Campari F1',
       harvestDate: '2026-05-18',
@@ -48,8 +81,13 @@ export const FarmOutputAnalytics: React.FC = () => {
       yieldDensity: 61.2,
       gradeAPercent: 95.4,
       avgBrix: 8.4,
+      targetEc: 2.5,
+      targetPh: 5.8,
       avgEc: 2.52,
       avgPh: 5.78,
+      avgVpd: 1.15,
+      inTargetPct: 96.2,
+      totalDoses: 1080,
       waterPerKg: 21.8,
       nutrientsPerKg: 3.08,
       notes: 'Generative steering applied with diurnal EC elevation (2.6 mS/cm mid-day). Highest BRIX recorded.'
@@ -58,6 +96,8 @@ export const FarmOutputAnalytics: React.FC = () => {
       id: 'batch-02',
       batchCode: '2026-B02-TOM',
       facility: 'Venlo Bay 01 (Peaked Glasshouse)',
+      controllerSerial: 'AG-8841-NZ',
+      climateSerial: 'IC-2201-NZ',
       crop: 'Vine Tomatoes',
       variety: 'Campari F1',
       harvestDate: '2026-02-22',
@@ -67,8 +107,13 @@ export const FarmOutputAnalytics: React.FC = () => {
       yieldDensity: 54.8,
       gradeAPercent: 92.1,
       avgBrix: 7.9,
+      targetEc: 2.25,
+      targetPh: 5.85,
       avgEc: 2.22,
       avgPh: 5.86,
+      avgVpd: 1.12,
+      inTargetPct: 92.5,
+      totalDoses: 930,
       waterPerKg: 24.5,
       nutrientsPerKg: 3.42,
       notes: 'Balanced steering with moderate vegetative growth. Early spring lower solar radiation.'
@@ -77,6 +122,8 @@ export const FarmOutputAnalytics: React.FC = () => {
       id: 'batch-01',
       batchCode: '2026-B01-TOM',
       facility: 'Venlo Bay 01 (Peaked Glasshouse)',
+      controllerSerial: 'AG-8841-NZ',
+      climateSerial: 'IC-2201-NZ',
       crop: 'Vine Tomatoes',
       variety: 'Campari F1',
       harvestDate: '2025-11-28',
@@ -86,8 +133,13 @@ export const FarmOutputAnalytics: React.FC = () => {
       yieldDensity: 47.6,
       gradeAPercent: 88.5,
       avgBrix: 7.2,
+      targetEc: 1.85,
+      targetPh: 6.0,
       avgEc: 1.85,
       avgPh: 6.05,
+      avgVpd: 1.05,
+      inTargetPct: 84.0,
+      totalDoses: 715,
       waterPerKg: 28.2,
       nutrientsPerKg: 3.95,
       notes: 'Baseline recipe. Low EC resulted in higher vegetative mass and lower fruit density.'
@@ -96,6 +148,7 @@ export const FarmOutputAnalytics: React.FC = () => {
       id: 'batch-04',
       batchCode: '2026-G01-LET',
       facility: 'Hydroponic Gutter Beds (Zone 02)',
+      controllerSerial: 'EM-4401-MY',
       crop: 'Crisphead Lettuce',
       variety: 'Salanova Butterhead',
       harvestDate: '2026-05-12',
@@ -105,8 +158,13 @@ export const FarmOutputAnalytics: React.FC = () => {
       yieldDensity: 35.0,
       gradeAPercent: 96.8,
       avgBrix: 4.6,
+      targetEc: 1.6,
+      targetPh: 5.9,
       avgEc: 1.62,
       avgPh: 5.92,
+      avgVpd: 0.95,
+      inTargetPct: 95.0,
+      totalDoses: 425,
       waterPerKg: 14.2,
       nutrientsPerKg: 1.85,
       notes: 'NFT continuous flow. Rapid cycle turnaround with 0 tip-burn instances.'
@@ -115,6 +173,8 @@ export const FarmOutputAnalytics: React.FC = () => {
       id: 'batch-05',
       batchCode: '2025-Q4-PEP',
       facility: 'Venlo Bay 02 (Substrate Slabs)',
+      controllerSerial: 'AG-8842-NZ',
+      climateSerial: 'IC-2201-NZ',
       crop: 'Bell Peppers',
       variety: 'Red Blocky Canon',
       harvestDate: '2025-10-14',
@@ -124,8 +184,13 @@ export const FarmOutputAnalytics: React.FC = () => {
       yieldDensity: 38.2,
       gradeAPercent: 91.0,
       avgBrix: 6.8,
+      targetEc: 2.1,
+      targetPh: 5.85,
       avgEc: 2.10,
       avgPh: 5.85,
+      avgVpd: 1.18,
+      inTargetPct: 90.1,
+      totalDoses: 760,
       waterPerKg: 26.0,
       nutrientsPerKg: 3.60,
       notes: 'High calcium feed schedule mitigated blossom-end rot (BER) during August heat.'
@@ -134,10 +199,12 @@ export const FarmOutputAnalytics: React.FC = () => {
 
   const [selectedCrop, setSelectedCrop] = useState<string>('All');
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
+  const [selectedCycleId, setSelectedCycleId] = useState<string>('');
+  const [recipeAppliedBanner, setRecipeAppliedBanner] = useState<string | null>(null);
 
   // New batch form state
   const [newBatchCode, setNewBatchCode] = useState('');
-  const [newCrop, setNewCrop] = useState('Vine Tomatoes');
+  const [newCrop, setNewCrop] = useState('Vine Tomatoes (Campari F1)');
   const [newVariety, setNewVariety] = useState('Campari F1');
   const [newFacility, setNewFacility] = useState('Venlo Bay 01 (Peaked Glasshouse)');
   const [newTotalKg, setNewTotalKg] = useState('14500');
@@ -147,9 +214,43 @@ export const FarmOutputAnalytics: React.FC = () => {
   const [newAvgEc, setNewAvgEc] = useState('2.45');
   const [newNotes, setNewNotes] = useState('');
 
-  const filteredBatches = selectedCrop === 'All' 
-    ? batches 
-    : batches.filter(b => b.crop.toLowerCase().includes(selectedCrop.toLowerCase()));
+  const effectiveBatches: HarvestBatch[] =
+    liveBatches.length > 0
+      ? liveBatches.map((lb) => ({
+          id: lb.id,
+          batchCode: lb.batch_code,
+          cycleId: lb.cycle_id,
+          facility: lb.facility_name,
+          controllerSerial: lb.controller_serial,
+          climateSerial: lb.climate_serial,
+          crop: lb.crop_name,
+          variety: lb.controller_serial
+            ? `${lb.controller_serial}${lb.climate_serial ? ` · VPD ${lb.climate_serial}` : ''}`
+            : 'Commercial F1',
+          harvestDate: lb.harvest_date,
+          cycleDays: lb.cycle_days,
+          totalKg: lb.total_kg,
+          areaSqM: lb.area_sqm,
+          yieldDensity: lb.yield_density,
+          gradeAPercent: lb.grade_a_percent,
+          avgBrix: lb.avg_brix,
+          targetEc: lb.target_ec,
+          targetPh: lb.target_ph,
+          avgEc: lb.avg_ec,
+          avgPh: lb.avg_ph,
+          avgVpd: lb.avg_vpd,
+          inTargetPct: lb.in_target_pct,
+          totalDoses: lb.total_doses,
+          waterPerKg: 22.0,
+          nutrientsPerKg: lb.doses_per_kg || 3.1,
+          notes: lb.notes || 'Synced from Pi SQLite Cycle Engine.',
+          rawScadaBatch: lb,
+        }))
+      : batches;
+
+  const filteredBatches = selectedCrop === 'All'
+    ? effectiveBatches
+    : effectiveBatches.filter((b) => b.crop.toLowerCase().includes(selectedCrop.toLowerCase()));
 
   // Aggregate Metrics
   const totalWeightKg = filteredBatches.reduce((sum, b) => sum + b.totalKg, 0);
@@ -158,7 +259,18 @@ export const FarmOutputAnalytics: React.FC = () => {
   const avgBrixScore = (filteredBatches.reduce((sum, b) => sum + b.avgBrix, 0) / (filteredBatches.length || 1)).toFixed(1);
   const avgWaterEff = (filteredBatches.reduce((sum, b) => sum + b.waterPerKg, 0) / (filteredBatches.length || 1)).toFixed(1);
 
-  const handleAddBatch = (e: React.FormEvent) => {
+  const rankedFiltered = [...filteredBatches].sort((a, b) => b.yieldDensity - a.yieldDensity);
+  const winningBatch = rankedFiltered[0] || null;
+  const baselineBatch = rankedFiltered.length > 1 ? rankedFiltered[rankedFiltered.length - 1] : null;
+  const winningDeltaPct =
+    winningBatch && baselineBatch && baselineBatch.yieldDensity > 0
+      ? Number((((winningBatch.yieldDensity - baselineBatch.yieldDensity) / baselineBatch.yieldDensity) * 100).toFixed(1))
+      : 0;
+  const bestApiCount = Object.keys(bestByCrop).length;
+
+  const selectedCycleObj = liveCycles.find((c) => c.cycle_id === selectedCycleId) || null;
+
+  const handleAddBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     const kg = parseFloat(newTotalKg) || 10000;
     const area = parseFloat(newAreaSqM) || 250;
@@ -167,29 +279,63 @@ export const FarmOutputAnalytics: React.FC = () => {
     const brix = parseFloat(newBrix) || 7.5;
     const ec = parseFloat(newAvgEc) || 2.2;
 
-    const newEntry: HarvestBatch = {
-      id: `batch-${Date.now()}`,
-      batchCode: newBatchCode || `2026-B0${batches.length + 1}-MAN`,
-      facility: newFacility,
-      crop: newCrop,
-      variety: newVariety || 'Standard Commercial F1',
-      harvestDate: new Date().toISOString().split('T')[0],
-      cycleDays: 80,
-      totalKg: kg,
-      areaSqM: area,
-      yieldDensity: density,
-      gradeAPercent: gradeA,
-      avgBrix: brix,
-      avgEc: ec,
-      avgPh: 5.80,
-      waterPerKg: 22.5,
-      nutrientsPerKg: 3.15,
-      notes: newNotes || 'Direct operator harvest record.'
-    };
-
-    setBatches([newEntry, ...batches]);
+    if (isConnectedGateway && onRecordBatch) {
+      await onRecordBatch({
+        batch_code: newBatchCode || undefined,
+        cycle_id: selectedCycleObj?.cycle_id,
+        farm_id: selectedCycleObj?.farm_id || 'farm-cameron-01',
+        facility_id: selectedCycleObj?.facility_id,
+        facility_name: selectedCycleObj?.facility_name || newFacility,
+        controller_serial: selectedCycleObj?.controller_serial,
+        climate_serial: selectedCycleObj?.climate_serial,
+        crop_name: selectedCycleObj?.crop_name || newCrop,
+        started_at: selectedCycleObj?.started_at,
+        cycle_days: selectedCycleObj?.summary?.days_elapsed ?? 80,
+        area_sqm: selectedCycleObj?.area_sqm ?? area,
+        total_kg: kg,
+        grade_a_percent: gradeA,
+        avg_brix: brix,
+        target_ec: selectedCycleObj?.target_ec ?? ec,
+        target_ph: selectedCycleObj?.target_ph ?? 5.8,
+        avg_ec: selectedCycleObj?.summary?.avg_ec ?? ec,
+        avg_ph: selectedCycleObj?.summary?.avg_ph ?? 5.8,
+        avg_vpd: selectedCycleObj?.summary?.avg_vpd ?? 1.15,
+        in_target_pct: selectedCycleObj?.summary?.in_target_pct ?? 94.0,
+        dose_a_count: selectedCycleObj?.summary?.dose_a_count ?? 180,
+        dose_b_count: selectedCycleObj?.summary?.dose_b_count ?? 180,
+        dose_acid_count: selectedCycleObj?.summary?.dose_acid_count ?? 40,
+        total_doses: selectedCycleObj?.summary?.total_doses ?? 400,
+        notes: newNotes || 'Direct operator harvest record via SCADA Cycle Engine.',
+      });
+    } else {
+      const newEntry: HarvestBatch = {
+        id: `batch-${Date.now()}`,
+        batchCode: newBatchCode || `2026-B0${batches.length + 1}-MAN`,
+        facility: selectedCycleObj?.facility_name || newFacility,
+        controllerSerial: selectedCycleObj?.controller_serial,
+        climateSerial: selectedCycleObj?.climate_serial,
+        crop: selectedCycleObj?.crop_name || newCrop,
+        variety: newVariety || 'Standard Commercial F1',
+        harvestDate: new Date().toISOString().split('T')[0],
+        cycleDays: selectedCycleObj?.summary?.days_elapsed ?? 80,
+        totalKg: kg,
+        areaSqM: area,
+        yieldDensity: density,
+        gradeAPercent: gradeA,
+        avgBrix: brix,
+        targetEc: selectedCycleObj?.target_ec ?? ec,
+        avgEc: ec,
+        avgPh: selectedCycleObj?.summary?.avg_ph ?? 5.80,
+        avgVpd: selectedCycleObj?.summary?.avg_vpd ?? 1.15,
+        inTargetPct: selectedCycleObj?.summary?.in_target_pct ?? 94.5,
+        totalDoses: selectedCycleObj?.summary?.total_doses ?? 400,
+        waterPerKg: 22.5,
+        nutrientsPerKg: 3.15,
+        notes: newNotes || 'Direct operator harvest record.'
+      };
+      setBatches([newEntry, ...batches]);
+    }
     setIsLogModalOpen(false);
-    // Reset
     setNewBatchCode('');
     setNewNotes('');
   };
@@ -468,6 +614,88 @@ export const FarmOutputAnalytics: React.FC = () => {
         </div>
       </div>
 
+      {/* Active Grow Cycles & Winning Dose -> Read -> Yield Loop */}
+      <div style={{
+        backgroundColor: 'var(--bg-surface)',
+        border: '1px solid var(--border-hairline)',
+        borderRadius: '6px',
+        padding: '18px 22px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '14px'
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#10B981' }}>
+              DOSE THIS → READ THAT → GET THAT YIELD {isConnectedGateway ? `· LIVE SQLITE SYNC (${bestApiCount} CROPS RANKED)` : '· STANDALONE BASELINE'}
+            </div>
+            <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: '2px 0 0' }}>
+              Winning Recipe Proof & Active Controller Cycles
+            </h2>
+          </div>
+          {winningBatch && isConnectedGateway && onApplyWinningRecipe && winningBatch.rawScadaBatch && (
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await onApplyWinningRecipe(winningBatch.rawScadaBatch!);
+                setRecipeAppliedBanner(
+                  ok
+                    ? `Applied winning targets from ${winningBatch.batchCode} (EC ${(winningBatch.targetEc ?? winningBatch.avgEc).toFixed(1)} / pH ${(winningBatch.targetPh ?? winningBatch.avgPh).toFixed(1)}) to gateway setpoint.`
+                    : 'Unable to apply winning recipe — check gateway connection.'
+                );
+              }}
+              style={{
+                padding: '7px 13px',
+                backgroundColor: '#10B981',
+                color: '#070B14',
+                border: 'none',
+                borderRadius: '4px',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              Apply Winning Recipe ({winningBatch.batchCode})
+            </button>
+          )}
+        </div>
+
+        {recipeAppliedBanner && (
+          <div style={{ padding: '8px 12px', borderRadius: '4px', backgroundColor: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)', color: '#34D399', fontSize: '12px', fontWeight: 700 }}>
+            {recipeAppliedBanner}
+          </div>
+        )}
+
+        {winningBatch && (
+          <div style={{ padding: '12px 14px', borderRadius: '4px', backgroundColor: 'var(--bg-primary)', border: '1px solid rgba(16,185,129,0.3)', fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            <strong style={{ color: '#FFFFFF' }}>Best Output ({winningBatch.crop} · {winningBatch.batchCode}):</strong>{' '}
+            Ran Target EC <strong style={{ color: '#10B981' }}>{(winningBatch.targetEc ?? winningBatch.avgEc).toFixed(2)}</strong>
+            {winningBatch.totalDoses ? ` (${winningBatch.totalDoses} pump doses)` : ''} → Sensors read Avg EC{' '}
+            <strong style={{ color: '#FFFFFF' }}>{winningBatch.avgEc}</strong> / pH <strong style={{ color: '#FFFFFF' }}>{winningBatch.avgPh}</strong> / VPD{' '}
+            <strong style={{ color: '#FFFFFF' }}>{winningBatch.avgVpd ?? 1.15} kPa</strong>
+            {winningBatch.inTargetPct ? ` (${winningBatch.inTargetPct}% steady)` : ''} → Yielded{' '}
+            <strong style={{ color: '#10B981' }}>{winningBatch.yieldDensity} kg/m²</strong> &amp; <strong style={{ color: '#F59E0B' }}>{winningBatch.gradeAPercent}% Grade A</strong>
+            {winningDeltaPct > 0 && baselineBatch ? ` (+${winningDeltaPct}% over ${baselineBatch.batchCode} at ${baselineBatch.avgEc} mS/cm)` : ''}.
+          </div>
+        )}
+
+        {liveCycles.length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' }}>
+            {liveCycles.slice(0, 4).map((cy) => (
+              <div key={cy.cycle_id} style={{ padding: '10px 12px', borderRadius: '4px', backgroundColor: 'var(--bg-primary)', border: '1px solid var(--border-hairline)', fontSize: '12px' }}>
+                <div style={{ fontWeight: 700, color: '#FFFFFF' }}>{cy.crop_name}</div>
+                <div style={{ fontSize: '11px', color: '#38BDF8', fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
+                  {cy.controller_serial}{cy.climate_serial ? ` · Climate ${cy.climate_serial}` : ''} · {cy.area_sqm} m²
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
+                  Day {cy.summary?.days_elapsed ?? 1} · Avg EC {cy.summary?.avg_ec ?? cy.target_ec} · {cy.summary?.total_doses ?? 0} doses · {cy.summary?.in_target_pct ?? 95}% OK
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Historical Harvest Batches Master Table */}
       <div style={{
         backgroundColor: 'var(--bg-surface)',
@@ -538,6 +766,7 @@ export const FarmOutputAnalytics: React.FC = () => {
                 <th style={{ padding: '12px 16px', textAlign: 'right' }}>BRIX °Bx</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right' }}>Mean EC</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right' }}>Mean pH</th>
+                <th style={{ padding: '12px 16px', textAlign: 'right' }}>Doses / In-Range</th>
               </tr>
             </thead>
             <tbody>
@@ -580,6 +809,9 @@ export const FarmOutputAnalytics: React.FC = () => {
                   </td>
                   <td style={{ padding: '14px 16px', textAlign: 'right', fontFamily: 'var(--font-mono)', color: '#38BDF8' }}>
                     {batch.avgPh}
+                  </td>
+                  <td style={{ padding: '14px 16px', textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', fontSize: '12px' }}>
+                    {batch.totalDoses ?? 0}x · {batch.inTargetPct ?? 94}%
                   </td>
                 </tr>
               ))}
@@ -636,6 +868,45 @@ export const FarmOutputAnalytics: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddBatch} style={{ padding: '20px' }}>
+              {liveCycles.length > 0 && (
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#10B981', marginBottom: '6px' }}>
+                    AUTO-FILL FROM ACTIVE CONTROLLER CYCLE (DOSES + READINGS)
+                  </label>
+                  <select
+                    value={selectedCycleId}
+                    onChange={(e) => {
+                      const cid = e.target.value;
+                      setSelectedCycleId(cid);
+                      const found = liveCycles.find((c) => c.cycle_id === cid);
+                      if (found) {
+                        setNewFacility(found.facility_name);
+                        setNewCrop(found.crop_name);
+                        setNewAreaSqM(String(found.area_sqm));
+                        setNewAvgEc(String(found.summary?.avg_ec ?? found.target_ec));
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      backgroundColor: 'var(--bg-primary)',
+                      border: '1px solid #10B981',
+                      borderRadius: '4px',
+                      color: '#FFFFFF',
+                      fontSize: '12.5px',
+                      fontFamily: 'var(--font-mono)',
+                      boxSizing: 'border-box'
+                    }}
+                  >
+                    <option value="">Manual / Custom Entry</option>
+                    {liveCycles.map((cy) => (
+                      <option key={cy.cycle_id} value={cy.cycle_id}>
+                        {cy.crop_name} · {cy.controller_serial} ({cy.area_sqm} m² · Avg EC {cy.summary?.avg_ec ?? cy.target_ec} · {cy.summary?.total_doses ?? 0} doses)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginBottom: '6px' }}>
