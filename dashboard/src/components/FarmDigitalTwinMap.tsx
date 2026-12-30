@@ -95,7 +95,7 @@ export function getStructureTypeLabel(type: TileStructure['type']): string {
 }
 
 export function ensureControllers(struct: TileStructure): AttachedController[] {
-  if (struct.controllers && struct.controllers.length > 0) {
+  if (Array.isArray(struct.controllers)) {
     return struct.controllers;
   }
   const baseSensors: AttachedSensor[] = [
@@ -176,7 +176,7 @@ export function ptStr(p: [number, number]): string {
 }
 
 // ==============================================================================
-// 3 REALISTIC COMMERCIAL FARM ESTATES PRESETS
+// 2 FARMS: 1 DEMO SHOWCASE + 1 CLEAN-SLATE LIVE TEST FARM
 // ==============================================================================
 export const FARMS_DATA: FarmLocationData[] = [
   {
@@ -373,313 +373,20 @@ export const FARMS_DATA: FarmLocationData[] = [
     ]
   },
   {
-    id: 'farm-genting-02',
-    name: 'Pahang Berry Bay Hydro NFT Estate',
-    location: 'Genting Valley, Pahang',
-    tag: 'Zone 02 · Large-Scale Estate',
-    gridCols: 16,
-    gridRows: 12,
-    stats: {
-      totalAreaSqM: 8200,
-      activeControllers: 10,
-      crop: 'Alpine Strawberries & Japanese Melons',
-      avgEc: '2.15 mS/cm',
-      status: 'ALL ONLINE'
-    },
-    structures: [
-      {
-        id: 'poly-1',
-        name: 'High-Tunnel Strawberry Polyhouse Bay A',
-        type: 'polyhouse',
-        tileX: 1,
-        tileY: 1,
-        wTiles: 5,
-        hTiles: 3,
-        rotation: 0,
-        zone: 'Zone A · Berry Polyhouse',
-        crop: 'Albion Everbearing Strawberries',
-        controller: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9101-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -48,
-          ipAddress: '192.168.20.11',
-          status: 'ONLINE',
-          doseCountHour: 42,
-          doseCountTotal: 2180
-        },
-        metrics: { ec: 1.95, targetEc: 2.00, ph: 5.75, targetPh: 5.75, vpd: 1.05, vwc: 68.0, waterTemp: 19.2 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'poly-2',
-        name: 'High-Tunnel Strawberry Polyhouse Bay B',
-        type: 'polyhouse',
-        tileX: 7,
-        tileY: 1,
-        wTiles: 5,
-        hTiles: 3,
-        rotation: 0,
-        zone: 'Zone B · Berry Polyhouse',
-        crop: 'Albion Everbearing Strawberries',
-        controller: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9102-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -51,
-          ipAddress: '192.168.20.12',
-          status: 'ONLINE',
-          doseCountHour: 36,
-          doseCountTotal: 1840
-        },
-        metrics: { ec: 1.98, targetEc: 2.00, ph: 5.78, targetPh: 5.75, vpd: 1.10, vwc: 66.5, waterTemp: 19.4 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'poly-3',
-        name: 'Japanese Rockmelon High-Tunnel Bay C',
-        type: 'greenhouse',
-        tileX: 1,
-        tileY: 5,
-        wTiles: 5,
-        hTiles: 3,
-        rotation: 0,
-        zone: 'Zone C · Melon Dutch Buckets',
-        crop: 'Shizuoka Crown Melon',
-        controller: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9103-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -54,
-          ipAddress: '192.168.20.13',
-          status: 'ONLINE',
-          doseCountHour: 30,
-          doseCountTotal: 1560
-        },
-        metrics: { ec: 2.45, targetEc: 2.50, ph: 5.85, targetPh: 5.80, vpd: 1.25, vwc: 60.0, waterTemp: 21.2 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'nft-berry-gutter',
-        name: 'Precision NFT Gutter Nursery',
-        type: 'beds',
-        tileX: 7,
-        tileY: 5,
-        wTiles: 5,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Zone D · Gutter Runners',
-        crop: 'Strawberry Runner Propagation',
-        controller: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-5510-MY',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -60,
-          ipAddress: '192.168.20.21',
-          status: 'ONLINE',
-          doseCountHour: 22,
-          doseCountTotal: 790
-        },
-        metrics: { ec: 1.45, targetEc: 1.50, ph: 5.90, targetPh: 5.85, vpd: 0.90, vwc: 80.0, waterTemp: 18.8 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'silo-berry-bulk',
-        name: 'Twin Rainwater & Fertigation Silos',
-        type: 'silos',
-        tileX: 1,
-        tileY: 9,
-        wTiles: 4,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Central Water Hub',
-        crop: 'RO & Concentrated A/B',
-        controller: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-5500-HQ',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -45,
-          ipAddress: '192.168.20.10',
-          status: 'ONLINE',
-          doseCountHour: 48,
-          doseCountTotal: 3120
-        },
-        metrics: { ec: 2.60, targetEc: 2.60, ph: 5.70, targetPh: 5.70, vpd: 0.95, vwc: 88.0, waterTemp: 18.5 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'packhouse-berry',
-        name: 'Berry Sorting, Packing & Coldstore Bay',
-        type: 'headhouse',
-        tileX: 7,
-        tileY: 8,
-        wTiles: 5,
-        hTiles: 3,
-        rotation: 0,
-        zone: 'Logistics Bay',
-        crop: 'Cold Chain Shipping',
-        controller: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9100-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -40,
-          ipAddress: '192.168.20.05',
-          status: 'ONLINE',
-          doseCountHour: 0,
-          doseCountTotal: 0
-        },
-        metrics: { ec: 0.0, targetEc: 0.0, ph: 7.0, targetPh: 7.0, vpd: 0.75, vwc: 0.0, waterTemp: 14.0 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      }
-    ]
-  },
-  {
-    id: 'farm-kinabalu-03',
-    name: 'Kundasang Alpine Nursery Complex',
-    location: 'Mount Kinabalu Alpine Station, Sabah',
-    tag: 'Zone 03 · High-Altitude Propagation',
-    gridCols: 14,
+    id: 'farm-live-test-02',
+    name: 'Live Test Farm (Clean Slate)',
+    location: 'Site Field Test · Clean Start',
+    tag: 'Clean Start · Live Hardware Verification',
+    gridCols: 12,
     gridRows: 10,
     stats: {
-      totalAreaSqM: 3600,
-      activeControllers: 8,
-      crop: 'Seedling Nursery & Microgreens',
-      avgEc: '1.45 mS/cm',
+      totalAreaSqM: 0,
+      activeControllers: 0,
+      crop: 'Clean Start · No Crops Yet',
+      avgEc: '--',
       status: 'ALL ONLINE'
     },
-    structures: [
-      {
-        id: 'nursery-chamber-1',
-        name: 'Germination & Propagation Chamber A',
-        type: 'greenhouse',
-        tileX: 1,
-        tileY: 1,
-        wTiles: 4,
-        hTiles: 3,
-        rotation: 0,
-        zone: 'Nursery Lab 01',
-        crop: 'High-Density Seedling Plugs',
-        controller: {
-          model: 'IntelliDose Hub',
-          serial: 'ID-9901-NZ',
-          firmware: 'v3.1.0',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -44,
-          ipAddress: '192.168.30.15',
-          status: 'ONLINE',
-          doseCountHour: 16,
-          doseCountTotal: 720
-        },
-        metrics: { ec: 1.25, targetEc: 1.20, ph: 5.85, targetPh: 5.85, vpd: 0.85, vwc: 82.0, waterTemp: 17.5 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'nursery-beds-flood',
-        name: 'Ebb & Flow Flood Benches',
-        type: 'beds',
-        tileX: 6,
-        tileY: 1,
-        wTiles: 4,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Flood Zone A',
-        crop: 'Butterhead Lettuce Seedlings',
-        controller: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-6601-MY',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -58,
-          ipAddress: '192.168.30.22',
-          status: 'ONLINE',
-          doseCountHour: 20,
-          doseCountTotal: 610
-        },
-        metrics: { ec: 1.50, targetEc: 1.50, ph: 5.80, targetPh: 5.80, vpd: 0.90, vwc: 75.0, waterTemp: 17.8 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'microgreens-vertical',
-        name: 'Microgreens High-Density Rack Bay',
-        type: 'beds',
-        tileX: 6,
-        tileY: 4,
-        wTiles: 4,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Rack Zone B',
-        crop: 'Red Amaranth & Pea Shoots',
-        controller: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-6602-MY',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -52,
-          ipAddress: '192.168.30.24',
-          status: 'ONLINE',
-          doseCountHour: 26,
-          doseCountTotal: 840
-        },
-        metrics: { ec: 1.35, targetEc: 1.40, ph: 5.82, targetPh: 5.80, vpd: 0.92, vwc: 76.0, waterTemp: 18.0 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'nursery-silo',
-        name: 'Pure Stock Solution Mixing Silo',
-        type: 'silos',
-        tileX: 1,
-        tileY: 5,
-        wTiles: 3,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Alpine Fertigation Skid',
-        crop: 'Seedling Nutrient Formula',
-        controller: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-6600-HQ',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -49,
-          ipAddress: '192.168.30.10',
-          status: 'ONLINE',
-          doseCountHour: 32,
-          doseCountTotal: 1290
-        },
-        metrics: { ec: 2.20, targetEc: 2.20, ph: 5.75, targetPh: 5.75, vpd: 0.95, vwc: 84.0, waterTemp: 16.8 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      },
-      {
-        id: 'nursery-lab',
-        name: 'Alpine Research Logistics Station',
-        type: 'headhouse',
-        tileX: 4,
-        tileY: 7,
-        wTiles: 5,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Research Wing',
-        crop: 'Tissue Culture & Germination',
-        controller: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9500-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -40,
-          ipAddress: '192.168.30.01',
-          status: 'ONLINE',
-          doseCountHour: 0,
-          doseCountTotal: 0
-        },
-        metrics: { ec: 0.0, targetEc: 0.0, ph: 7.0, targetPh: 7.0, vpd: 0.80, vwc: 0.0, waterTemp: 15.0 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      }
-    ]
+    structures: []
   }
 ];
 
@@ -718,6 +425,8 @@ export const FarmDigitalTwinMap: React.FC<FarmDigitalTwinMapProps> = ({
     setInspectedControllerId(null);
     if (currentFarm.structures.length > 0) {
       setSelectedId(currentFarm.structures[0].id);
+    } else {
+      setSelectedId('');
     }
   }, [currentFarmIdx, currentFarm?.id, safeFarms.length]);
 
@@ -3772,10 +3481,26 @@ export const FarmDigitalTwinMap: React.FC<FarmDigitalTwinMapProps> = ({
           gap: '8px'
         }}>
           {/* LEVEL 1: FACILITIES LIST */}
+          {sidebarLevel === 'facilities' && structures.length === 0 && (
+            <div style={{
+              padding: '16px 12px',
+              borderRadius: '8px',
+              border: '1px dashed #CBD5E1',
+              backgroundColor: '#F8FAFC',
+              textAlign: 'center',
+              color: '#475569',
+              fontSize: '12px'
+            }}>
+              <strong>No facilities on {currentFarm.name} yet.</strong>
+              <div style={{ fontSize: '11px', color: '#64748B', marginTop: '4px' }}>
+                Add a facility in the Phone App Preview or open Farm Builder to start placing bays cleanly.
+              </div>
+            </div>
+          )}
           {sidebarLevel === 'facilities' && structures.map(struct => {
             const isSel = selectedId === struct.id;
-            const isAttn = struct.controller.status === 'ATTENTION';
             const structCtrls = ensureControllers(struct);
+            const isAttn = structCtrls.some(c => c.status === 'ATTENTION');
 
             return (
               <div

@@ -278,61 +278,38 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
     }
 
     const idSuffix = Date.now().toString().slice(-4);
-    const starterStructures: TileStructure[] = [
-      {
-        id: `headhouse-${idSuffix}`,
-        name: 'Packhouse & Cold Logistics Hub',
-        type: 'headhouse',
-        tileX: 1,
-        tileY: 6,
-        wTiles: 3,
-        hTiles: 2,
-        rotation: 0,
-        zone: 'Logistics',
-        crop: 'Graded Packout',
-        controller: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: `AG-${idSuffix}-HQ`,
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: `${cleanName.split(' ')[0]}_SCADA`,
-          rssi: -42,
-          ipAddress: '192.168.50.10',
-          status: 'ONLINE',
-          doseCountHour: 0,
-          doseCountTotal: 0
-        },
-        metrics: { ec: 0.0, targetEc: 0.0, ph: 7.0, targetPh: 7.0, vpd: 0.90, vwc: 0.0, waterTemp: 18.0 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      }
-    ];
-
-    if (newFarmPreset === 'starter') {
-      starterStructures.unshift({
-        id: `gh-${idSuffix}`,
-        name: 'Venlo Bay 01 · Starter Glasshouse',
-        type: 'greenhouse',
-        tileX: 1,
-        tileY: 1,
-        wTiles: 4,
-        hTiles: 3,
-        rotation: 0,
-        zone: 'Zone 01',
-        crop: cleanCrop,
-        controller: {
-          model: 'Autogrow EC Mini',
-          serial: `EM-${idSuffix}-NZ`,
-          firmware: 'v5.0-Rev3',
-          wifiSSID: `${cleanName.split(' ')[0]}_SCADA`,
-          rssi: -48,
-          ipAddress: '192.168.50.21',
-          status: 'ONLINE',
-          doseCountHour: 24,
-          doseCountTotal: 120
-        },
-        metrics: { ec: 2.10, targetEc: 2.10, ph: 5.80, targetPh: 5.80, vpd: 1.05, vwc: 68.0, waterTemp: 20.0 },
-        pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
-      });
-    }
+    const starterStructures: TileStructure[] =
+      newFarmPreset === 'starter'
+        ? [
+            {
+              id: `gh-${idSuffix}`,
+              name: 'Venlo Bay 01 · Starter Glasshouse',
+              type: 'greenhouse',
+              tileX: 1,
+              tileY: 1,
+              wTiles: 4,
+              hTiles: 3,
+              rotation: 0,
+              zone: 'Zone 01',
+              crop: cleanCrop,
+              crops: [],
+              controller: {
+                model: 'Autogrow EC Mini',
+                serial: '',
+                firmware: 'Standby',
+                wifiSSID: '',
+                rssi: 0,
+                ipAddress: '',
+                status: 'ONLINE',
+                doseCountHour: 0,
+                doseCountTotal: 0
+              },
+              controllers: [],
+              metrics: { ec: 0, targetEc: 0, ph: 0, targetPh: 0, vpd: 0, vwc: 0, waterTemp: 0 },
+              pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' }
+            }
+          ]
+        : [];
 
     const createdFarm: FarmLocationData = {
       id: `farm-${idSuffix}`,
@@ -345,9 +322,9 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
       structures: starterStructures,
       stats: {
         totalAreaSqM: newFarmCols * newFarmRows * 50,
-        activeControllers: starterStructures.length,
-        crop: cleanCrop,
-        avgEc: newFarmPreset === 'starter' ? '2.10 mS' : '0.00 mS',
+        activeControllers: 0,
+        crop: cleanCrop || 'Clean Start · No Crops Yet',
+        avgEc: '--',
         status: 'ALL ONLINE'
       }
     };
@@ -1305,7 +1282,7 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                             ...f.stats,
                             totalAreaSqM: cols * rows * 40,
                             activeControllers: updatedStructures.reduce(
-                              (sum, s) => sum + (s.controllers && s.controllers.length > 0 ? s.controllers.length : 1),
+                              (sum, s) => sum + ensureControllers(s).length,
                               0
                             )
                           }
@@ -1364,36 +1341,62 @@ export const FarmOSControlCenter: React.FC<FarmOSControlCenterProps> = ({
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
-                  {currentFarm.structures.flatMap((struct) =>
-                    ensureControllers(struct).map((c, idx) => {
+                  {(() => {
+                    const fleetItems = currentFarm.structures.flatMap((struct) =>
+                      ensureControllers(struct).map((c, idx) => ({ struct, c, idx }))
+                    );
+                    if (fleetItems.length === 0) {
+                      return (
+                        <div style={{
+                          padding: '20px',
+                          borderRadius: '10px',
+                          border: '1px dashed #CBD5E1',
+                          backgroundColor: '#F8FAFC',
+                          color: '#475569',
+                          fontSize: '12.5px',
+                          textAlign: 'center'
+                        }}>
+                          <strong>No controllers attached to {currentFarm.name} yet.</strong>
+                          <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '4px' }}>
+                            Add a facility and pair an IntelliLink / controller in Phone App Preview, or toggle Test Readings ON below to verify live Pi telemetry.
+                          </div>
+                        </div>
+                      );
+                    }
+                    return fleetItems.map(({ struct, c, idx }) => {
                       const isAttn = c.status === 'ATTENTION';
                       const noUsb =
                         routeMode !== 'DEMO' &&
                         gatewayTelemetry &&
                         !gatewayTelemetry.controllerAttached &&
                         !gatewayTelemetry.testGeneratorEnabled;
+                      const isDemoFarm = currentFarm.id === 'farm-cameron-01';
+                      const hasLiveStream = Boolean(
+                        gatewayTelemetry?.testGeneratorEnabled || gatewayTelemetry?.controllerAttached
+                      );
+                      const hasValidEc = isDemoFarm || hasLiveStream || struct.metrics.ec > 0;
                       const displayEc =
-                        gatewayTelemetry?.testGeneratorEnabled && typeof _metrics.ec === 'number'
+                        hasLiveStream && typeof _metrics.ec === 'number'
                           ? _metrics.ec
                           : struct.metrics.ec;
                       return (
                         <div key={`${struct.id}-${c.id || c.serial}-${idx}`} style={{ padding: '16px', borderRadius: '8px', border: `1px solid ${isAttn ? '#FCD34D' : '#E2E8F0'}`, backgroundColor: isAttn ? '#FFFBEB' : '#F8FAFC' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                             <span style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>{c.model}</span>
-                            <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: noUsb ? '#B45309' : isAttn ? '#B45309' : '#10B981' }}>
-                              {noUsb ? 'USB STANDBY' : gatewayTelemetry?.testGeneratorEnabled ? 'TEST STREAM' : isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
+                            <span style={{ fontSize: '10px', fontWeight: 800, fontFamily: 'monospace', color: noUsb || !hasValidEc ? '#B45309' : isAttn ? '#B45309' : '#10B981' }}>
+                              {noUsb ? 'USB STANDBY' : gatewayTelemetry?.testGeneratorEnabled ? 'TEST STREAM' : !hasValidEc ? 'NO READINGS YET' : isAttn ? 'ALARM LOCKOUT (ATTENTION)' : c.status}
                             </span>
                           </div>
                           <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>Facility: <strong>{struct.name}</strong> ({struct.zone})</div>
-                          <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B' }}>Serial: {c.serial} · IP: {c.ipAddress} · Bridge: {c.wifiSSID}</div>
+                          <div style={{ fontSize: '11px', fontFamily: 'monospace', color: '#64748B' }}>Serial: {c.serial} · IP: {c.ipAddress || '--'} · Bridge: {c.wifiSSID || '--'}</div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #E2E8F0', fontSize: '11px' }}>
-                            <span>Signal: <strong>{c.rssi} dBm</strong> · {noUsb ? '0 USB' : `${c.sensors?.length || 4} Probes`}</span>
-                            <span>Live EC: <strong style={{ color: noUsb ? '#B45309' : '#10B981' }}>{noUsb ? '-- mS' : `${displayEc.toFixed(2)} mS`}</strong></span>
+                            <span>Signal: <strong>{c.rssi} dBm</strong> · {noUsb || !hasValidEc ? '0 Live Probes' : `${c.sensors?.length || 4} Probes`}</span>
+                            <span>Live EC: <strong style={{ color: noUsb || !hasValidEc ? '#B45309' : '#10B981' }}>{noUsb || !hasValidEc ? '-- mS' : `${displayEc.toFixed(2)} mS`}</strong></span>
                           </div>
                         </div>
                       );
-                    })
-                  )}
+                    });
+                  })()}
                 </div>
 
                 {routeMode !== 'DEMO' && (

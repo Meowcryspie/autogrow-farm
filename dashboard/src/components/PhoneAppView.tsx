@@ -528,13 +528,15 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
   const [gateways, setGateways] = useState<
     Array<{ id: string; name: string; farmId: string; ip: string; facilityIds?: string[]; online?: boolean }>
   >(() =>
-    farms.map((f, i) => ({
-      id: `IL-PI-0${i + 1}`,
-      name: `IntelliLink Gateway #0${i + 1}`,
-      farmId: f.id,
-      ip: `192.168.${10 + i * 10}.2`,
-      online: true,
-    }))
+    farms
+      .filter((f) => f.id === 'farm-cameron-01')
+      .map((f, i) => ({
+        id: `IL-PI-0${i + 1}`,
+        name: `IntelliLink Gateway #0${i + 1}`,
+        farmId: f.id,
+        ip: `192.168.${10 + i * 10}.2`,
+        online: true,
+      }))
   );
   const [gwCardModes, setGwCardModes] = useState<Record<string, 'devices' | 'info' | null>>({});
   const [ctrlCropDrafts, setCtrlCropDrafts] = useState<Record<string, string>>({});
@@ -590,7 +592,6 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     { id: 'b-03', batchCode: '2026-B03-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(10), crop: 'Vine Tomatoes (Campari F1)', facilityName: 'Venlo Bay 01 · Peaked Glasshouse', controllerSerial: 'AG-8841-NZ', envSummary: 'EC 2.35 · pH 5.82 · VPD 1.15 · VWC 65%', totalKg: 15300, areaSqM: 250, yieldDensity: 61.2, gradeAPercent: 95.4 },
     { id: 'b-03b', batchCode: '2026-B02-TOM', farmId: 'farm-cameron-01', date: daysAgoIso(24), crop: 'Vine Tomatoes (Campari F1)', facilityName: 'Venlo Bay 01 · Peaked Glasshouse', controllerSerial: 'AG-8841-NZ', envSummary: 'EC 2.35 · pH 5.82 · VPD 1.15 · VWC 65%', totalKg: 14450, areaSqM: 250, yieldDensity: 57.8, gradeAPercent: 93.8 },
     { id: 'b-06', batchCode: '2026-B06-PEP', farmId: 'farm-cameron-01', date: daysAgoIso(14), crop: 'Snack Peppers & Cucumbers', facilityName: 'Venlo Bay 02 · Peaked Glasshouse', controllerSerial: 'AG-8842-NZ', envSummary: 'EC 2.40 · pH 5.85 · VPD 1.18 · VWC 62%', totalKg: 9720, areaSqM: 180, yieldDensity: 54.0, gradeAPercent: 94.6 },
-    { id: 'b-04', batchCode: '2026-B04-STR', farmId: 'farm-genting-02', date: daysAgoIso(12), crop: 'Albion Everbearing Strawberries', facilityName: 'High-Tunnel Strawberry Polyhouse Bay A', controllerSerial: 'AG-9101-NZ', envSummary: 'EC 1.95 · pH 5.75 · VPD 1.05 · VWC 68%', totalKg: 8420, areaSqM: 200, yieldDensity: 42.1, gradeAPercent: 94.0 },
   ]);
   const [expandedYieldCrops, setExpandedYieldCrops] = useState<Record<string, boolean>>({});
   const [showYieldAiRecipes, setShowYieldAiRecipes] = useState(false);
@@ -725,52 +726,76 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     !gatewayTelemetry.controllerAttached &&
     !gatewayTelemetry.testGeneratorEnabled;
 
+  const hasRealLiveTelemetry =
+    connectionStatus === 'CONNECTED' &&
+    routeMode !== 'DEMO' &&
+    gatewayTelemetry !== null &&
+    (gatewayTelemetry.controllerAttached || gatewayTelemetry.testGeneratorEnabled);
+
+  const isDemoSelectedFarm = selectedFarm.id === 'farm-cameron-01';
+  const hasFacilityTelemetry =
+    isDemoSelectedFarm ||
+    hasRealLiveTelemetry ||
+    Boolean(selectedFacility && selectedFacility.metrics.ec > 0);
+  const isWaitingForReadings = isWaitingForUsb || !hasFacilityTelemetry;
+
   const rawEC =
-    isWaitingForUsb
+    isWaitingForReadings
       ? 0
-      : connectionStatus === 'CONNECTED' && metrics.ec !== undefined
+      : hasRealLiveTelemetry && metrics.ec !== undefined
         ? metrics.ec
-        : selectedFacility?.metrics.ec ?? 1.82;
-  const liveECDisplay = isWaitingForUsb ? '--' : rawEC.toFixed(2);
-  const livePH = isWaitingForUsb
+        : connectionStatus === 'CONNECTED' && metrics.ec !== undefined
+          ? metrics.ec
+          : selectedFacility?.metrics.ec ?? (isDemoSelectedFarm ? 1.82 : 0);
+  const liveECDisplay = isWaitingForReadings ? '--' : rawEC.toFixed(2);
+  const livePH = isWaitingForReadings
     ? '--'
     : connectionStatus === 'CONNECTED' && metrics.ph !== undefined
       ? metrics.ph.toFixed(2)
-      : (selectedFacility?.metrics.ph ?? 5.85).toFixed(2);
-  const liveTemp = isWaitingForUsb
+      : (selectedFacility?.metrics.ph ?? (isDemoSelectedFarm ? 5.85 : 0)).toFixed(2);
+  const liveTemp = isWaitingForReadings
     ? '--'
     : metrics.temp_air !== undefined
       ? metrics.temp_air.toFixed(1)
-      : '22.4';
-  const liveWaterTemp = isWaitingForUsb
+      : isDemoSelectedFarm
+        ? '22.4'
+        : '--';
+  const liveWaterTemp = isWaitingForReadings
     ? '--'
     : connectionStatus === 'CONNECTED' && metrics.temp_water !== undefined
       ? metrics.temp_water.toFixed(1)
-      : (selectedFacility?.metrics.waterTemp ?? 21.0).toFixed(1);
-  const liveVPD = isWaitingForUsb
+      : (selectedFacility?.metrics.waterTemp ?? (isDemoSelectedFarm ? 21.0 : 0)).toFixed(1);
+  const liveVPD = isWaitingForReadings
     ? '--'
     : connectionStatus === 'CONNECTED' && metrics.vpd !== undefined
       ? metrics.vpd.toFixed(2)
-      : (selectedFacility?.metrics.vpd ?? 1.15).toFixed(2);
-  const liveCO2 = isWaitingForUsb ? '--' : metrics.co2 !== undefined ? Math.round(metrics.co2) : 780;
-  const liveVWC = isWaitingForUsb
+      : (selectedFacility?.metrics.vpd ?? (isDemoSelectedFarm ? 1.15 : 0)).toFixed(2);
+  const liveCO2 = isWaitingForReadings
+    ? '--'
+    : metrics.co2 !== undefined
+      ? Math.round(metrics.co2)
+      : isDemoSelectedFarm
+        ? 780
+        : '--';
+  const liveVWC = isWaitingForReadings
     ? '--'
     : connectionStatus === 'CONNECTED' && metrics.vwc !== undefined
       ? metrics.vwc.toFixed(1)
-      : (selectedFacility?.metrics.vwc ?? 64.5).toFixed(1);
-  const livePoreEC = isWaitingForUsb
+      : (selectedFacility?.metrics.vwc ?? (isDemoSelectedFarm ? 64.5 : 0)).toFixed(1);
+  const livePoreEC = isWaitingForReadings
     ? '--'
     : metrics.rootzone_pore_ec !== undefined
       ? metrics.rootzone_pore_ec.toFixed(2)
-      : (rawEC + 0.25).toFixed(2);
+      : rawEC > 0
+        ? (rawEC + 0.25).toFixed(2)
+        : '--';
 
   const isThresholdLocked =
-    !isWaitingForUsb &&
+    !isWaitingForReadings &&
     alarmLimits.autoLockout &&
     (selectedController?.status === 'ATTENTION' ||
       (rawEC > 0 && (rawEC < alarmLimits.ecLow || rawEC > alarmLimits.ecHigh)) ||
-      Number(livePH) < alarmLimits.phLow ||
-      Number(livePH) > alarmLimits.phHigh);
+      (Number(livePH) > 0 && (Number(livePH) < alarmLimits.phLow || Number(livePH) > alarmLimits.phHigh)));
   const isInterlockLocked = dosingMode === 'Off' || isThresholdLocked;
 
   const attentionCount = farms.reduce(
@@ -819,6 +844,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       setSelectedFacilityId(farm.structures[0].id);
       const ctrls = ensureControllers(farm.structures[0]);
       setSelectedControllerKey(ctrls[0]?.id || ctrls[0]?.serial || '');
+    } else {
+      setSelectedFacilityId('');
+      setSelectedControllerKey('');
     }
     navigateTo('facilities');
   };
@@ -832,35 +860,38 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       return;
     }
     const idSuffix = Date.now().toString().slice(-4);
-    const createdStruct: TileStructure = {
-      id: `fac-${idSuffix}`,
-      name: newFarmFacilityName.trim() || 'Venlo Bay 01 · Starter Glasshouse',
-      type: 'greenhouse',
-      tileX: 1,
-      tileY: 1,
-      wTiles: 4,
-      hTiles: 3,
-      rotation: 0,
-      zone: 'Zone 01',
-      crop: '',
-      crops: [],
-      controller: {
-        id: `ID-${idSuffix}-NZ`,
-        model: 'IntelliDose Hub',
-        serial: `ID-${idSuffix}-NZ`,
-        crop: '',
-        crops: [],
-        firmware: 'v5.0-Rev3',
-        wifiSSID: `${cleanName.split(' ')[0]}_SCADA`,
-        rssi: -48,
-        ipAddress: '192.168.50.21',
-        status: 'ONLINE',
-        doseCountHour: 18,
-        doseCountTotal: 120,
-      },
-      metrics: { ec: 2.0, targetEc: 2.0, ph: 5.8, targetPh: 5.8, vpd: 1.05, vwc: 66.0, waterTemp: 20.4 },
-      pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' },
-    };
+    const createdStruct: TileStructure | null = newFarmFacilityName.trim()
+      ? {
+          id: `fac-${idSuffix}`,
+          name: newFarmFacilityName.trim(),
+          type: 'greenhouse',
+          tileX: 1,
+          tileY: 1,
+          wTiles: 4,
+          hTiles: 3,
+          rotation: 0,
+          zone: 'Zone 01',
+          crop: '',
+          crops: [],
+          controller: {
+            id: '',
+            model: 'IntelliDose Hub',
+            serial: '',
+            crop: '',
+            crops: [],
+            firmware: 'Standby',
+            wifiSSID: '',
+            rssi: 0,
+            ipAddress: '',
+            status: 'ONLINE',
+            doseCountHour: 0,
+            doseCountTotal: 0,
+          },
+          controllers: [],
+          metrics: { ec: 0, targetEc: 0, ph: 0, targetPh: 0, vpd: 0, vwc: 0, waterTemp: 0 },
+          pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' },
+        }
+      : null;
 
     const newFarm: FarmLocationData = {
       id: `farm-${idSuffix}`,
@@ -870,12 +901,12 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       isActive: true,
       gridCols: 12,
       gridRows: 10,
-      structures: [createdStruct],
+      structures: createdStruct ? [createdStruct] : [],
       stats: {
-        totalAreaSqM: 4800,
-        activeControllers: 1,
-        crop: '',
-        avgEc: '2.00 mS',
+        totalAreaSqM: 0,
+        activeControllers: 0,
+        crop: 'Clean Start · No Crops Yet',
+        avgEc: '--',
         status: 'ALL ONLINE',
       },
     };
@@ -884,8 +915,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setFarms(nextFarms);
     setSelectedFarmId(newFarm.id);
     onActiveFarmIndexChange?.(nextFarms.length - 1);
-    setSelectedFacilityId(createdStruct.id);
-    setSelectedControllerKey(createdStruct.controller.serial);
+    setSelectedFacilityId(createdStruct ? createdStruct.id : '');
+    setSelectedControllerKey('');
     setNewFarmName('');
     setNewFarmLocation('');
     setAddFarmError(null);
@@ -896,6 +927,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     e.preventDefault();
     if (newFacName.trim().length < 2) return;
     const idSuffix = Date.now().toString().slice(-4);
+    const isDemoFarm = selectedFarm.id === 'farm-cameron-01';
     const createdStruct: TileStructure = {
       id: `fac-${idSuffix}`,
       name: newFacName.trim(),
@@ -909,20 +941,23 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
       crop: '',
       crops: [],
       controller: {
-        id: `ID-${idSuffix}-MY`,
+        id: '',
         model: 'IntelliDose Hub',
-        serial: `ID-${idSuffix}-MY`,
+        serial: '',
         crop: '',
         crops: [],
-        firmware: 'v5.0-Rev3',
-        wifiSSID: 'Autogrow_Edge_WiFi',
-        rssi: -50,
-        ipAddress: '192.168.50.30',
+        firmware: 'Standby',
+        wifiSSID: '',
+        rssi: 0,
+        ipAddress: '',
         status: 'ONLINE',
-        doseCountHour: 12,
-        doseCountTotal: 60,
+        doseCountHour: 0,
+        doseCountTotal: 0,
       },
-      metrics: { ec: 1.9, targetEc: 1.9, ph: 5.8, targetPh: 5.8, vpd: 1.05, vwc: 65.0, waterTemp: 20.4 },
+      controllers: [],
+      metrics: isDemoFarm
+        ? { ec: 1.9, targetEc: 1.9, ph: 5.8, targetPh: 5.8, vpd: 1.05, vwc: 65.0, waterTemp: 20.4 }
+        : { ec: 0, targetEc: 0, ph: 0, targetPh: 0, vpd: 0, vwc: 0, waterTemp: 0 },
       pumps: { pumpA: 'IDLE', pumpB: 'IDLE', acid: 'IDLE' },
     };
     setFarms((prev) =>
@@ -935,7 +970,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
     setNewFacType('greenhouse');
     setShowAddFacForm(false);
     setSelectedFacilityId(createdStruct.id);
-    setSelectedControllerKey(createdStruct.controller.serial);
+    setSelectedControllerKey('');
     navigateTo('controllers');
   };
 
@@ -963,6 +998,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               : isGrowStructureType(struct.type)
                 ? []
                 : ['General Utility'];
+          const hasMetrics = farm.id === 'farm-cameron-01' || hasRealLiveTelemetry || struct.metrics.ec > 0;
           const newCtrl: AttachedController = {
             id: newCtrlId,
             model: linkModel,
@@ -977,9 +1013,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             doseCountHour: 0,
             doseCountTotal: 0,
             sensors: [
-              { id: `${newCtrlId}-s1`, name: 'EC Substrate Probe', type: 'ec', value: struct.metrics.ec || 2.0, unit: 'mS/cm', pin: 'AN-01', status: 'NORMAL' },
-              { id: `${newCtrlId}-s2`, name: 'Glass pH Electrode', type: 'ph', value: struct.metrics.ph || 5.8, unit: 'pH', pin: 'AN-02', status: 'NORMAL' },
-              { id: `${newCtrlId}-s3`, name: 'Air Temp & VPD Sensor', type: 'vpd', value: struct.metrics.vpd || 1.1, unit: 'kPa', pin: 'I2C-1', status: 'NORMAL' },
+              { id: `${newCtrlId}-s1`, name: 'EC Substrate Probe', type: 'ec', value: hasMetrics ? (hasRealLiveTelemetry ? rawEC : struct.metrics.ec) : 0, unit: 'mS/cm', pin: 'AN-01', status: 'NORMAL' },
+              { id: `${newCtrlId}-s2`, name: 'Glass pH Electrode', type: 'ph', value: hasMetrics ? (hasRealLiveTelemetry ? Number(livePH) || 0 : struct.metrics.ph) : 0, unit: 'pH', pin: 'AN-02', status: 'NORMAL' },
+              { id: `${newCtrlId}-s3`, name: 'Air Temp & VPD Sensor', type: 'vpd', value: hasMetrics ? (hasRealLiveTelemetry ? Number(liveVPD) || 0 : struct.metrics.vpd) : 0, unit: 'kPa', pin: 'I2C-1', status: 'NORMAL' },
             ],
           };
           const nextCtrls = [...ctrls, newCtrl];
@@ -1120,21 +1156,28 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
 
               {[
-                { key: 'ec', title: 'Plant Food Strength (EC)', val: `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', vals: trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
-                { key: 'ph', title: 'Water Acidity Balance (pH)', val: `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', vals: trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
-                { key: 'vpd', title: 'Leaf Drink Rate (VPD)', val: `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', vals: trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
+                { key: 'ec', title: 'Plant Food Strength (EC)', val: isWaitingForReadings ? '-- mS/cm' : `${rawEC.toFixed(2)} mS/cm`, band: 'Healthy mix target: 1.4 – 2.6 mS', color: '#15803D', min: 1.4, max: 2.6, unit: 'mS', liveVal: rawEC, vals: !isDemoSelectedFarm ? [rawEC, rawEC] : trendsTimeframe === '24H' ? [rawEC - 0.14, rawEC - 0.08, rawEC - 0.02, rawEC + 0.06, rawEC + 0.03, rawEC - 0.04, rawEC] : [rawEC - 0.22, rawEC - 0.12, rawEC + 0.08, rawEC + 0.14, rawEC - 0.06, rawEC + 0.02, rawEC] },
+                { key: 'ph', title: 'Water Acidity Balance (pH)', val: isWaitingForReadings ? '-- pH' : `${livePH} pH`, band: 'Root absorption safe band: 5.5 – 6.2 pH', color: '#0284C7', min: 5.5, max: 6.2, unit: 'pH', liveVal: Number(livePH) || 0, vals: !isDemoSelectedFarm ? [Number(livePH) || 0, Number(livePH) || 0] : trendsTimeframe === '24H' ? [Number(livePH) - 0.1, Number(livePH) - 0.04, Number(livePH) + 0.05, Number(livePH) + 0.11, Number(livePH) + 0.04, Number(livePH) - 0.02, Number(livePH)] : [Number(livePH) - 0.16, Number(livePH) - 0.06, Number(livePH) + 0.14, 6.26, Number(livePH) - 0.05, Number(livePH) + 0.03, Number(livePH)] },
+                { key: 'vpd', title: 'Leaf Drink Rate (VPD)', val: isWaitingForReadings ? '-- kPa' : `${liveVPD} kPa`, band: 'Optimal transpiration pull: 0.8 – 1.2 kPa', color: '#D97706', min: 0.8, max: 1.2, unit: 'kPa', liveVal: Number(liveVPD) || 0, vals: !isDemoSelectedFarm ? [Number(liveVPD) || 0, Number(liveVPD) || 0] : trendsTimeframe === '24H' ? [Number(liveVPD) - 0.18, Number(liveVPD) - 0.06, Number(liveVPD) + 0.14, Number(liveVPD) + 0.2, Number(liveVPD) + 0.08, Number(liveVPD) - 0.03, Number(liveVPD)] : [Number(liveVPD) - 0.12, Number(liveVPD) + 0.08, 1.26, Number(liveVPD) - 0.05, Number(liveVPD) + 0.1, Number(liveVPD) + 0.02, Number(liveVPD)] },
               ].map((ch) => {
                 const livePts = telemetryHistory[ch.key] || [];
+                const showChart = livePts.length >= 2 || isDemoSelectedFarm || (hasRealLiveTelemetry && ch.liveVal > 0);
                 const chartVals = livePts.length >= 2 ? livePts.slice(-14).map((p) => p.value) : ch.vals;
                 const chartLabels = livePts.length >= 2 ? [livePts[0].recorded_at.slice(11, 16), `${livePts.length} SQLite pts`, livePts[livePts.length - 1].recorded_at.slice(11, 16)] : trendLabels;
                 return (
                 <div key={ch.title} style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '10px 12px', overflow: 'hidden' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                     <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{ch.title}</span>
-                    <span style={{ fontSize: '13px', fontWeight: 900, color: ch.color }}>{ch.val}</span>
+                    <span style={{ fontSize: '13px', fontWeight: 900, color: showChart ? ch.color : '#64748B' }}>{ch.val}</span>
                   </div>
                   <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '2px' }}>{ch.band}</div>
-                  <WebTrendChart values={chartVals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={chartLabels} />
+                  {showChart ? (
+                    <WebTrendChart values={chartVals} safeMin={ch.min} safeMax={ch.max} color={ch.color} unit={ch.unit} labels={chartLabels} />
+                  ) : (
+                    <div style={{ fontSize: '11px', color: '#64748B', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '10px', textAlign: 'center', marginTop: '4px' }}>
+                      No live readings yet · Connect Pi or enable Test Readings in Profile.
+                    </div>
+                  )}
                 </div>
                 );
               })}
@@ -1144,7 +1187,16 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   <Activity size={14} color="#15803D" /> IntelliLink Port Connections
                 </div>
                 <div style={{ fontSize: '10.5px', color: '#6B7280' }}>Attached devices by USB/Inline port (IP hidden inside Config)</div>
-                {gateways.filter((g) => g.farmId === selectedFarm.id || gateways.length <= 1).map((gw) => {
+                {(() => {
+                  const visibleGws = gateways.filter((g) => g.farmId === selectedFarm.id || (isDemoSelectedFarm && gateways.length <= 1));
+                  if (visibleGws.length === 0) {
+                    return (
+                      <div style={{ fontSize: '11px', color: '#64748B', backgroundColor: '#F8FAFC', borderRadius: '8px', padding: '10px', textAlign: 'center' }}>
+                        No IntelliLink gateways paired to {selectedFarm.name} yet.
+                      </div>
+                    );
+                  }
+                  return visibleGws.map((gw) => {
                   const farmObj = farms.find((f) => f.id === gw.farmId) || selectedFarm;
                   const links = farmObj.structures.flatMap((st) =>
                     ensureControllers(st).map((c, idx) => ({
@@ -1174,7 +1226,8 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       ))}
                     </div>
                   );
-                })}
+                });
+                })()}
               </div>
             </div>
           );
@@ -1204,7 +1257,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           };
           const periodBatches = farmYieldBatches.filter((b) => periodCheck(b.date));
           const cropListRaw = yieldCropFilter === 'ALL' ? cropOpts : [yieldCropFilter];
-          const cropList = cropListRaw.length > 0 ? cropListRaw : ['Vine Tomatoes (Campari F1)'];
+          const cropList = cropListRaw;
 
           return (
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1220,14 +1273,21 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                 </span>
               </div>
 
+              {cropList.length === 0 && (
+                <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '16px', textAlign: 'center', fontSize: '12px', color: '#475569' }}>
+                  <strong style={{ color: '#0F172A', display: 'block', marginBottom: '4px' }}>No Crops Registered on {selectedFarm.name} Yet</strong>
+                  Open Farms › Add a Facility › Device Link › attach a controller and type any crop(s) it monitors.
+                </div>
+              )}
+
               {cropList.map((cropName) => {
                 const items = periodBatches.filter((b) => b.crop.toLowerCase() === cropName.toLowerCase());
                 const totalKgCrop = items.reduce((s, x) => s + x.totalKg, 0);
-                const meanDens = items.length > 0 ? items.reduce((s, x) => s + x.yieldDensity, 0) / items.length : 38.0;
+                const meanDens = items.length > 0 ? items.reduce((s, x) => s + x.yieldDensity, 0) / items.length : 0;
                 const meanGradeA = items.length > 0 ? (items.reduce((s, x) => s + x.gradeAPercent, 0) / items.length).toFixed(1) : '0.0';
                 const isExp = Boolean(expandedYieldCrops[cropName]);
-                const series = items.length >= 2 ? [...items].reverse().map((x) => x.yieldDensity) : [meanDens * 0.86, meanDens * 0.93, meanDens];
-                const cLabels = items.length >= 2 ? [...items].reverse().map((x) => x.date.slice(5)) : ['P1', 'P2', 'Now'];
+                const series = items.length >= 2 ? [...items].reverse().map((x) => x.yieldDensity) : items.length === 1 ? [meanDens, meanDens] : [];
+                const cLabels = items.length >= 2 ? [...items].reverse().map((x) => x.date.slice(5)) : ['P1', 'Now'];
 
                 return (
                   <div
@@ -1290,16 +1350,22 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                               <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D' }}>{meanGradeA}</div>
                             </div>
                           </div>
-                          <WebTrendChart
-                            values={series}
-                            safeMin={Number((meanDens * 0.88).toFixed(1))}
-                            safeMax={Number((meanDens * 1.08).toFixed(1))}
-                            color="#15803D"
-                            decimals={1}
-                            unit="kg/m²"
-                            showAllDots
-                            labels={cLabels}
-                          />
+                          {series.length >= 2 ? (
+                            <WebTrendChart
+                              values={series}
+                              safeMin={Number((meanDens * 0.88).toFixed(1))}
+                              safeMax={Number((meanDens * 1.08).toFixed(1))}
+                              color="#15803D"
+                              decimals={1}
+                              unit="kg/m²"
+                              showAllDots
+                              labels={cLabels}
+                            />
+                          ) : (
+                            <div style={{ fontSize: '10.5px', color: '#64748B' }}>
+                              No harvest batches logged for {cropName} yet — open Crop Records to log harvest weight.
+                            </div>
+                          )}
                         </>
                       )}
                     </div>
@@ -1325,7 +1391,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
         {/* ================= CROP YIELD DETAIL, AI RECIPES & RECORD CREATION PAGE ================= */}
         {activeScreen === 'yield_crop' && (() => {
-          const cropName = activeYieldCrop || 'Vine Tomatoes (Campari F1)';
+          const cropName = activeYieldCrop || selectedFarm.structures[0]?.crop || 'Custom Crop';
           const maxDays = getTimeFilterMaxDays(yieldPeriod);
           const growStructures = selectedFarm.structures.filter((s) => isGrowStructureType(s.type));
           const facilityPool = growStructures.length > 0 ? growStructures : selectedFarm.structures;
@@ -1350,7 +1416,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
           const selectedFac = activeChoice?.fac || facilityPool[0];
           const selectedCtrl = activeChoice?.ctrl;
           const envSnapshot = selectedFac
-            ? `EC ${selectedFac.metrics.ec.toFixed(2)} · pH ${selectedFac.metrics.ph.toFixed(2)} · VPD ${selectedFac.metrics.vpd.toFixed(2)} · VWC ${selectedFac.metrics.vwc.toFixed(0)}%`
+            ? selectedFac.metrics.ec > 0 || hasRealLiveTelemetry
+              ? `EC ${(hasRealLiveTelemetry ? rawEC : selectedFac.metrics.ec).toFixed(2)} · pH ${(hasRealLiveTelemetry ? Number(livePH) || 0 : selectedFac.metrics.ph).toFixed(2)} · VPD ${(hasRealLiveTelemetry ? Number(liveVPD) || 0 : selectedFac.metrics.vpd).toFixed(2)} · VWC ${(hasRealLiveTelemetry ? Number(liveVWC) || 0 : selectedFac.metrics.vwc).toFixed(0)}%`
+              : 'No live sensor telemetry recorded yet'
             : undefined;
           const cropBatches = yieldBatches.filter((b) => {
             if (b.farmId !== selectedFarm.id) return false;
@@ -1361,7 +1429,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             return Math.max(0, (Date.now() - d.getTime()) / (1000 * 60 * 60 * 24)) <= maxDays;
           });
           const totalKgCrop = cropBatches.reduce((s, x) => s + x.totalKg, 0);
-          const meanDens = cropBatches.length > 0 ? cropBatches.reduce((s, x) => s + x.yieldDensity, 0) / cropBatches.length : 35.0;
+          const meanDens = cropBatches.length > 0 ? cropBatches.reduce((s, x) => s + x.yieldDensity, 0) / cropBatches.length : 0;
           const meanGradeA = cropBatches.length > 0 ? (cropBatches.reduce((s, x) => s + x.gradeAPercent, 0) / cropBatches.length).toFixed(1) : '0.0';
           const recipesAll = [
             { crop: 'Vine Tomatoes · Bloom', ec: 2.4, ph: 5.8, vpd: 1.15 },
@@ -1709,6 +1777,13 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               </div>
             </div>
 
+            {selectedFarm.structures.length === 0 && (
+              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '16px', textAlign: 'center', fontSize: '12px', color: '#475569' }}>
+                <strong style={{ color: '#0F172A', display: 'block', marginBottom: '4px' }}>No Facilities Yet in {selectedFarm.name}</strong>
+                Tap the + button at bottom-right to add your first growing facility cleanly.
+              </div>
+            )}
+
             {selectedFarm.structures.map((struct) => {
               const ctrls = ensureControllers(struct);
               const ctrlCrops = Array.from(
@@ -1865,7 +1940,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
             else pushUniqueGw({ id: gwId, name: `IntelliLink ${gwId}`, farmId: selectedFarm.id, ip: '192.168.10.2', facilityIds: [selectedFacility.id] });
           }
           if (facilityGateways.length === 0) {
-            const fallback = gateways.find((g) => g.farmId === selectedFarm.id) || gateways[0];
+            const fallback = gateways.find((g) => g.farmId === selectedFarm.id) || (isDemoSelectedFarm ? gateways[0] : undefined);
             if (fallback) pushUniqueGw(fallback);
           }
 
@@ -1928,6 +2003,20 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                   {selectedFarm.name} › {selectedFacility.name}
                 </div>
               </div>
+
+              {facilityGateways.length === 0 && (
+                <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '14px', textAlign: 'center', fontSize: '12px', color: '#475569', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
+                  <strong style={{ color: '#0F172A' }}>No IntelliLink Gateway Paired Here Yet</strong>
+                  <div>Use Link Controller or Pair IntelliLink Pi to attach hardware and assign crop(s).</div>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('link_controller')}
+                    style={{ backgroundColor: '#15803D', color: '#FFFFFF', border: 'none', borderRadius: '8px', padding: '8px 12px', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    + Pair IntelliLink / Link Controller
+                  </button>
+                </div>
+              )}
 
               {facilityGateways.map((gw, gwIdx) => {
                 const mode = getCardMode(gw.id, gwIdx);
@@ -2296,46 +2385,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
                       setLinkCrop(e.target.value);
                       setLinkCropErr(null);
                     }}
-                    placeholder="Type crop(s), e.g. Vine Tomatoes (comma for multiple)"
+                    placeholder="Type any crop(s), e.g. Kangkung Hydro, Japanese Cucumber"
                     style={{ padding: '8px', borderRadius: '8px', border: '1px solid #D1D5DB', fontSize: '12px' }}
                   />
-                  {(selectedFacility.crops && selectedFacility.crops.length > 0 ? selectedFacility.crops : [selectedFacility.crop].filter(Boolean)).length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                      {(selectedFacility.crops && selectedFacility.crops.length > 0
-                        ? selectedFacility.crops
-                        : [selectedFacility.crop].filter(Boolean)
-                      ).map((cName) => {
-                        const sel = parseCropList(linkCrop).some((x) => x.toLowerCase() === cName.toLowerCase());
-                        return (
-                          <button
-                            key={cName}
-                            type="button"
-                            onClick={() => {
-                              const parts = parseCropList(linkCrop);
-                              const next = sel
-                                ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
-                                : [...parts, cName];
-                              setLinkCrop(next.join(', '));
-                              setLinkCropErr(null);
-                            }}
-                            style={{
-                              padding: '4px 8px',
-                              borderRadius: '6px',
-                              border: `1px solid ${sel ? '#15803D' : '#CBD5E1'}`,
-                              backgroundColor: sel ? '#F0FDF4' : '#FFFFFF',
-                              color: sel ? '#15803D' : '#374151',
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {sel ? '✓ ' : '+ '}
-                            {cName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                   {linkCropErr && (
                     <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#DC2626' }}>
                       {linkCropErr}
@@ -2667,7 +2719,7 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               {ctrlDetailTab === 'sensors' && (
                 <>
             <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#111827', margin: '2px 0 0 0' }}>
-              Sensor Readings ({isWaitingForUsb ? '0 USB' : controllerSensors.length})
+              Sensor Readings ({isWaitingForReadings ? '0 Live' : controllerSensors.length})
             </h4>
 
             {isWaitingForUsb && (
@@ -2678,9 +2730,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
               <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6B7280', marginBottom: '2px' }}>PLANT FOOD STRENGTH (EC)</div>
-              <div style={{ fontSize: '10px', color: isWaitingForUsb ? '#B45309' : '#15803D', fontWeight: 700, marginBottom: '4px' }}>
-                {isWaitingForUsb
-                  ? `Standby (${liveECDisplay} mS) · Waiting for USB probe`
+              <div style={{ fontSize: '10px', color: isWaitingForReadings ? '#B45309' : '#15803D', fontWeight: 700, marginBottom: '4px' }}>
+                {isWaitingForReadings
+                  ? `Standby (${liveECDisplay} mS) · Waiting for live telemetry`
                   : rawEC < 1.2
                     ? 'Light Feed · Add nutrients if flowering'
                     : rawEC > 2.6
@@ -2694,25 +2746,25 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
                 <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Droplet size={12} color="#0284C7" /> Water Balance (pH)</div>
                 <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{livePH}</div>
-                <div style={{ fontSize: '9.5px', color: isWaitingForUsb ? '#92400E' : '#0284C7', fontWeight: 700 }}>
-                  {isWaitingForUsb ? 'No pH probe on USB' : Number(livePH) < 5.4 ? 'Too Acidic' : Number(livePH) > 6.4 ? 'High · Needs pH Down' : 'Balanced · Roots drinking well'}
+                <div style={{ fontSize: '9.5px', color: isWaitingForReadings ? '#92400E' : '#0284C7', fontWeight: 700 }}>
+                  {isWaitingForReadings ? 'No live pH reading' : Number(livePH) < 5.4 ? 'Too Acidic' : Number(livePH) > 6.4 ? 'High · Needs pH Down' : 'Balanced · Roots drinking well'}
                 </div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
                 <div style={{ fontSize: '10.5px', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '4px' }}><Thermometer size={12} color="#D97706" /> Water Temp</div>
-                <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveWaterTemp}°C`}</div>
-                <div style={{ fontSize: '9.5px', color: '#475569', fontWeight: 600 }}>{isWaitingForUsb ? 'No tank temp sensor' : 'Keep 18–22°C for oxygen'}</div>
+                <div style={{ fontSize: '17px', fontWeight: 800, fontFamily: 'monospace' }}>{isWaitingForReadings ? '--' : `${liveWaterTemp}°C`}</div>
+                <div style={{ fontSize: '9.5px', color: '#475569', fontWeight: 600 }}>{isWaitingForReadings ? 'No live temp sensor' : 'Keep 18–22°C for oxygen'}</div>
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>AIR TEMP</div>
-                <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveTemp}°C`}</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'monospace' }}>{isWaitingForReadings ? '--' : `${liveTemp}°C`}</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>LEAF DRINK (VPD)</div>
-                <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveVPD} kPa`}</div>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#15803D', fontFamily: 'monospace' }}>{isWaitingForReadings ? '--' : `${liveVPD} kPa`}</div>
               </div>
               <div style={{ backgroundColor: '#FFFFFF', padding: '8px', borderRadius: '10px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
                 <div style={{ fontSize: '9px', color: '#6B7280', fontWeight: 700 }}>CO2</div>
@@ -2722,9 +2774,9 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
 
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '12px', textAlign: 'center' }}>
               <div style={{ fontSize: '10px', color: '#6B7280', fontWeight: 700 }}>ROOT WETNESS (VWC)</div>
-              <div style={{ fontSize: '28px', fontWeight: 900, fontFamily: 'monospace' }}>{isWaitingForUsb ? '--' : `${liveVWC}%`}</div>
+              <div style={{ fontSize: '28px', fontWeight: 900, fontFamily: 'monospace' }}>{isWaitingForReadings ? '--' : `${liveVWC}%`}</div>
               <div style={{ fontSize: '10.5px', color: '#15803D', fontWeight: 600 }}>
-                {isWaitingForUsb ? 'Waiting for USB probe · Pore EC: --' : `${Number(liveVWC) < 35 ? 'Dry Root Zone · Water soon' : 'Ideal Moisture'} · Pore Water EC: ${livePoreEC} mS`}
+                {isWaitingForReadings ? 'Waiting for live probe · Pore EC: --' : `${Number(liveVWC) < 35 ? 'Dry Root Zone · Water soon' : 'Ideal Moisture'} · Pore Water EC: ${livePoreEC} mS`}
               </div>
             </div>
 
@@ -2732,10 +2784,10 @@ export const PhoneAppView: React.FC<PhoneAppViewProps> = ({
               <div key={sensor.id} style={{ backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #E5E7EB', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>{sensor.name}</div>
-                  <div style={{ fontSize: '10px', fontFamily: 'monospace', color: '#6B7280' }}>{sensor.pin} · {sensor.status}</div>
+                  <div style={{ fontSize: '10px', fontFamily: 'monospace', color: '#6B7280' }}>{sensor.pin} · {isWaitingForReadings ? 'STANDBY' : sensor.status}</div>
                 </div>
-                <div style={{ fontSize: '15px', fontWeight: 900, fontFamily: 'monospace', color: '#15803D' }}>
-                  {sensor.value} <span style={{ fontSize: '10.5px', color: '#6B7280' }}>{sensor.unit}</span>
+                <div style={{ fontSize: '15px', fontWeight: 900, fontFamily: 'monospace', color: isWaitingForReadings ? '#64748B' : '#15803D' }}>
+                  {isWaitingForReadings ? '--' : sensor.value} <span style={{ fontSize: '10.5px', color: '#6B7280' }}>{sensor.unit}</span>
                 </div>
               </div>
             ))}

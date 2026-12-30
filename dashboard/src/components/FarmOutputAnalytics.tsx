@@ -248,6 +248,10 @@ export const FarmOutputAnalytics: React.FC<FarmOutputAnalyticsProps> = ({
         }))
       : batches;
 
+  const uniqueCropFilterOptions = Array.from(
+    new Set(effectiveBatches.map((b) => b.crop).filter(Boolean))
+  );
+
   const filteredBatches = selectedCrop === 'All'
     ? effectiveBatches
     : effectiveBatches.filter((b) => b.crop.toLowerCase().includes(selectedCrop.toLowerCase()));
@@ -402,9 +406,11 @@ export const FarmOutputAnalytics: React.FC<FarmOutputAnalyticsProps> = ({
               }}
             >
               <option value="All" style={{ background: '#0F172A' }}>All Crops (Global)</option>
-              <option value="Tomatoes" style={{ background: '#0F172A' }}>Vine Tomatoes</option>
-              <option value="Lettuce" style={{ background: '#0F172A' }}>Crisphead Lettuce</option>
-              <option value="Peppers" style={{ background: '#0F172A' }}>Bell Peppers</option>
+              {uniqueCropFilterOptions.map((cName) => (
+                <option key={cName} value={cName} style={{ background: '#0F172A' }}>
+                  {cName}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -979,11 +985,13 @@ export const FarmOutputAnalytics: React.FC<FarmOutputAnalyticsProps> = ({
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginBottom: '6px' }}>
-                    CROP TYPE
+                    CROP NAME (TYPE ANY CROP)
                   </label>
-                  <select
+                  <input
+                    type="text"
                     value={newCrop}
                     onChange={(e) => setNewCrop(e.target.value)}
+                    placeholder="e.g. Kangkung Hydro, Japanese Cucumber..."
                     style={{
                       width: '100%',
                       padding: '8px 10px',
@@ -995,12 +1003,7 @@ export const FarmOutputAnalytics: React.FC<FarmOutputAnalyticsProps> = ({
                       fontFamily: 'var(--font-mono)',
                       boxSizing: 'border-box'
                     }}
-                  >
-                    <option value="Vine Tomatoes">Vine Tomatoes</option>
-                    <option value="Crisphead Lettuce">Crisphead Lettuce</option>
-                    <option value="Bell Peppers">Bell Peppers</option>
-                    <option value="Strawberries">Strawberries</option>
-                  </select>
+                  />
                 </div>
               </div>
 
